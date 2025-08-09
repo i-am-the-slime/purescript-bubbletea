@@ -1,30 +1,131 @@
 package ffi_loader
 
-// Load PureScript standard library FFI packages. Comment out the ones you don't need for
-// faster/smaller builds.
-
 import (
-	_ "github.com/purescript-native/go-ffi/purescript-arrays"
-	_ "github.com/purescript-native/go-ffi/purescript-assert"
-	_ "github.com/purescript-native/go-ffi/purescript-console"
-	_ "github.com/purescript-native/go-ffi/purescript-effect"
-	_ "github.com/purescript-native/go-ffi/purescript-enums"
-	_ "github.com/purescript-native/go-ffi/purescript-exceptions"
-	_ "github.com/purescript-native/go-ffi/purescript-foldable-traversable"
-	_ "github.com/purescript-native/go-ffi/purescript-functions"
-	_ "github.com/purescript-native/go-ffi/purescript-globals"
-	_ "github.com/purescript-native/go-ffi/purescript-integers"
-	_ "github.com/purescript-native/go-ffi/purescript-lazy"
-	_ "github.com/purescript-native/go-ffi/purescript-math"
-	_ "github.com/purescript-native/go-ffi/purescript-partial"
-	_ "github.com/purescript-native/go-ffi/purescript-prelude"
-	_ "github.com/purescript-native/go-ffi/purescript-random"
-	_ "github.com/purescript-native/go-ffi/purescript-refs"
-	_ "github.com/purescript-native/go-ffi/purescript-st"
-	_ "github.com/purescript-native/go-ffi/purescript-strings"
-	_ "github.com/purescript-native/go-ffi/purescript-unfoldable"
+	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
+	. "github.com/purescript-native/go-runtime"
+	_ "project.localhost/ffi"
 )
 
-// Add your own FFI packages here.
-
-import ()
+// Minimal FFI loader for basic example
+func init() {
+	// Basic Effect FFI implementations
+	effectExports := Foreign("Effect")
+	effectExports["bindE"] = func(a Any) Any {
+		return func(f Any) Any {
+			return func() Any {
+				result := a.(func() Any)()
+				return f.(func(Any) Any)(result).(func() Any)()
+			}
+		}
+	}
+	effectExports["pureE"] = func(a Any) Any {
+		return func() Any { return a }
+	}
+	
+	// Basic Console FFI implementations  
+	consoleExports := Foreign("Effect.Console")
+	consoleExports["log"] = func(s Any) Any {
+		return func() Any {
+			println(s.(string))
+			return nil
+		}
+	}
+	
+	// Effect.Uncurried FFI implementations
+	uncurriedExports := Foreign("Effect.Uncurried")
+	uncurriedExports["runEffectFn1"] = func(f Any) Any {
+		return func(a Any) Any {
+			return func() Any {
+				return f.(func(Any) Any)(a)
+			}
+		}
+	}
+	uncurriedExports["runEffectFn4"] = func(f Any) Any {
+		return func(a Any) Any {
+			return func(b Any) Any {
+				return func(c Any) Any {
+					return func(d Any) Any {
+						return func() Any {
+							return f.(func(Any, Any, Any, Any) Any)(a, b, c, d)
+						}
+					}
+				}
+			}
+		}
+	}
+	
+	// Data.Semigroup FFI implementations
+	semigroupExports := Foreign("Data.Semigroup")
+	semigroupExports["concatString"] = func(a Any) Any {
+		return func(b Any) Any {
+			return a.(string) + b.(string)
+		}
+	}
+	
+	// Data.Show FFI implementations
+	showExports := Foreign("Data.Show")
+	showExports["showIntImpl"] = func(n Any) Any {
+		return fmt.Sprintf("%d", n.(int))
+	}
+	
+	// Data.Semiring FFI implementations  
+	semiringExports := Foreign("Data.Semiring")
+	semiringExports["intAdd"] = func(a Any) Any {
+		return func(b Any) Any {
+			return a.(int) + b.(int)
+		}
+	}
+	semiringExports["intMul"] = func(a Any) Any {
+		return func(b Any) Any {
+			return a.(int) * b.(int)
+		}
+	}
+	
+	// Data.Ord FFI implementations
+	ordExports := Foreign("Data.Ord")
+	ordExports["unsafeCompareImpl"] = func(lt Any) Any {
+		return func(eq Any) Any {
+			return func(gt Any) Any {
+				return func(x Any) Any {
+					return func(y Any) Any {
+						xInt := x.(int)
+						yInt := y.(int)
+						if xInt < yInt {
+							return lt
+						} else if xInt == yInt {
+							return eq
+						} else {
+							return gt
+						}
+					}
+				}
+			}
+		}
+	}
+	// Add the missing ordIntImpl function
+	ordExports["ordIntImpl"] = ordExports["unsafeCompareImpl"]
+	
+	// Main module FFI exports
+	mainExports := Foreign("Main")
+	mainExports["isQuitKey"] = func(msg_ Any) Any {
+		if msg_ == nil {
+			return false
+		}
+		
+		// Check if it's a tea.KeyMsg
+		if msg, ok := msg_.(tea.Msg); ok {
+			if keyMsg, ok := msg.(tea.KeyMsg); ok {
+				// Check for Ctrl+C or 'q'
+				if keyMsg.Type == tea.KeyCtrlC {
+					return true
+				}
+				if keyMsg.String() == "q" {
+					return true
+				}
+			}
+		}
+		
+		return false
+	}
+}

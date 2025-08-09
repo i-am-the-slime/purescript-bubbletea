@@ -28,25 +28,53 @@ func (m model) Init() tea.Cmd {
 	if result == nil {
 		return nil
 	}
+	
+	// Handle Data.Maybe types - check if it's a Dict first
+	if resultDict, ok := result.(Dict); ok {
+		// Check for Maybe.Nothing
+		if _, hasNothing := resultDict["Nothing"]; hasNothing {
+			return nil
+		}
+		// Check for Maybe.Just
+		if _, hasJust := resultDict["Just"]; hasJust {
+			if value, hasValue := resultDict["value0"]; hasValue {
+				result = value
+			} else {
+				return nil
+			}
+		}
+		// If it's a Dict but not a Maybe type, treat it as no command for now
+		// This is safer than panicking
+		return nil
+	}
+	
+	// If result is not nil and not a Dict, try to use it as a command
 	return func() tea.Msg {
 		switch result := result.(type) {
-		case tea.Cmd: // Sometimes this, sometimes something else, who knows anymore?
+		case tea.Cmd:
 			return result()
-		case func() tea.Msg: // This is the usual case
+		case func() tea.Msg:
 			return result()
 		case func() Any:
 			msg_ := result()
+			if msg_ == nil {
+				return nil
+			}
 			return msg_.(tea.Msg)
+		default:
+			// Instead of panicking, log the error and return nil
+			// This prevents the application from crashing
+			log.Printf("Warning: Unknown init result type %T, returning no command", result)
+			return nil
 		}
-		err := fmt.Sprintf("Unknown init result type %T\n", result)
-		panic(err)
-		return nil
 	}
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	update := m.update.(func(Any, Any) Any)
-	result_ := update(m.data, msg)
+	// Handle curried function: update :: model -> message -> result
+	update := m.update.(func(Any) Any)
+	updateWithModel := update(m.data).(func(Any) Any)
+	result_ := updateWithModel(msg)
 	result := result_.(Dict)
 	newData := result["model"]
 	m.data = newData
@@ -54,6 +82,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd_ == nil {
 		return m, nil
 	}
+	
+	// Handle Data.Maybe types for cmd
+	if cmdDict, ok := cmd_.(Dict); ok {
+		if _, hasNothing := cmdDict["Nothing"]; hasNothing {
+			return m, nil
+		}
+		// Handle Data.Maybe.Just case
+		if _, hasJust := cmdDict["Just"]; hasJust {
+			if value, hasValue := cmdDict["value0"]; hasValue {
+				cmd_ = value
+			}
+		}
+	}
+	
 	switch cmd := cmd_.(type) {
 	case tea.Cmd:
 		return m, cmd
@@ -95,7 +137,8 @@ func init() {
 			update: update_,
 			view:   view_,
 		}
-		return tea.NewProgram(initialModel)
+		// Enable catching Ctrl+C and other interrupt signals
+		return tea.NewProgram(initialModel, tea.WithAltScreen())
 	}
 
 	exports["batch"] = func(cmds_ Any) Any {
@@ -136,7 +179,17 @@ func init() {
 	exports["runProgramImpl"] = func(program_ Any) Any {
 		program := program_.(*tea.Program)
 		_, err := program.Run()
-		return err
+		if err != nil {
+			// Return Just error
+			return Dict{
+				"Just": true,
+				"value0": err.Error(),
+			}
+		}
+		// Return Nothing
+		return Dict{
+			"Nothing": true,
+		}
 	}
 
 	exports["quit"] = func() Any { return tea.Quit() }
@@ -155,6 +208,11 @@ func init() {
 				return toWindowSizeMessage(msg.Width, msg.Height)
 			case tea.KeyMsg:
 				toKeyMessage := converters["toKeyMessage"].(func(Any) Any)
+				// Check for Ctrl+C specifically
+				if msg.Type == tea.KeyCtrlC {
+					return toKeyMessage("ctrl+c")
+				}
+				// For other keys, use the string representation
 				return toKeyMessage(msg.String())
 			case userMsg:
 				log.Println("Msg:", msg)

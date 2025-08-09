@@ -86,3 +86,4 @@ foreign import spy :: Fn1 String (forall a. a -> a)
 
 debug :: forall a. String -> a -> a
 debug msg = runFn1 (spy msg)
+

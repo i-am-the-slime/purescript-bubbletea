@@ -6,10 +6,14 @@ Build rich, interactive terminal applications with the Elm architecture pattern:
 
 ## Installation
 
-```yaml
-# spago.yaml
-dependencies:
-  - bubbletea: "https://github.com/i-am-the-slime/purescript-bubbletea.git"
+```dhall
+-- spago.dhall
+{ name = "my-bubbletea-app"
+, dependencies = [ "bubbletea" ]
+, packages = ./packages.dhall
+, sources = [ "src/**/*.purs" ]
+, backend = "psgo"
+}
 ```
 
 ## Quick Start
@@ -23,32 +27,36 @@ import Effect (Effect)
 import Effect.Console (log)
 import Data.Maybe (Maybe(..))
 
-type Model = { count :: Int }
+type Model = { counter :: Int }
 
-data Msg = Increment | Decrement | Quit
+-- | Check if a message should quit the program
+foreign import isQuitKey :: Tea.Message -> Boolean
 
-init :: Model -> Maybe (Tea.Command Tea.Message)  
+init :: Model -> Maybe (Tea.Command Tea.Message)
 init _ = Nothing
 
 update :: Model -> Tea.Message -> Tea.UpdateResult Model
-update model msg = case parseMessage msg of
-  Just Increment -> { model: model { count = model.count + 1 }, cmd: Nothing }
-  Just Decrement -> { model: model { count = model.count - 1 }, cmd: Nothing }  
-  Just Quit -> { model, cmd: Just Tea.quit }
-  Nothing -> { model, cmd: Nothing }
+update model msg = 
+  if isQuitKey msg
+  then 
+    { model: model, cmd: Just Tea.quit }
+  else
+    let newModel = model { counter = model.counter + 1 }
+    in { model: newModel, cmd: Nothing }
 
 view :: Model -> String
 view model = 
-  "Counter: " <> show model.count <> "\n\n" <>
-  "Press '+' to increment, '-' to decrement, 'q' to quit"
+  "Counter: " <> show model.counter <> "\n" <>
+  "Press any key to increment, 'q' to quit"
 
 main :: Effect Unit
 main = do
-  program <- Tea.newProgram { count: 0 } init update view
+  let initialModel = { counter: 0 }
+  program <- Tea.newProgram initialModel init update view
   result <- Tea.runProgram program
   case result of
-    Just error -> log $ "Error: " <> error
     Nothing -> log "Program exited successfully"
+    Just err -> log $ "Program failed with error: " <> err
 ```
 
 ## Features
@@ -63,7 +71,7 @@ main = do
 
 ### Core Functions
 
-- `newProgram :: Model -> Init -> Update -> View -> Effect Program` - Create a new TUI program
+- `newProgram :: forall model. model -> (model -> Maybe (Command Message)) -> (model -> Message -> UpdateResult model) -> (model -> String) -> Effect Program` - Create a new TUI program
 - `runProgram :: Program -> Effect (Maybe String)` - Run the program (blocks until exit)
 - `setWindowTitle :: String -> Effect Unit` - Set terminal window title
 
@@ -84,7 +92,7 @@ Programs receive various message types:
 ### Debugging
 
 - `enableFileLogging :: Effect Unit -> Effect Unit` - Enable debug logging to file
-- `debug :: String -> a -> a` - Debug utility for tracing values
+- `debug :: forall a. String -> a -> a` - Debug utility for tracing values
 
 ## Architecture
 
@@ -108,10 +116,14 @@ This library works on all platforms supported by Go:
 ## Quick Start
 
 1. **Add to your purescript-native project:**
-   ```yaml
-   # spago.yaml
-   dependencies:
-     - bubbletea: "https://github.com/i-am-the-slime/purescript-bubbletea.git"
+   ```dhall
+   -- spago.dhall
+   { name = "my-bubbletea-app"
+   , dependencies = [ "bubbletea" ]
+   , packages = ./packages.dhall
+   , sources = [ "src/**/*.purs" ]
+   , backend = "psgo"
+   }
    ```
 
 2. **See `examples/basic/Main.purs` for a complete working example**

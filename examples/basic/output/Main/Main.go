@@ -6,9 +6,9 @@ import . "github.com/purescript-native/go-runtime"
 import _ "project.localhost/purescript-native/ffi-loader"
 import (
 	"project.localhost/purescript-native/output/Data.Semigroup"
+	"project.localhost/purescript-native/output/Data.Show"
 	"project.localhost/purescript-native/output/Data.Semiring"
 	"project.localhost/purescript-native/output/Data.Ord"
-	"project.localhost/purescript-native/output/Data.Show"
 	"project.localhost/purescript-native/output/Control.Bind"
 	"project.localhost/purescript-native/output/Effect"
 	"project.localhost/purescript-native/output/Data.Maybe"
@@ -21,39 +21,40 @@ type _ = Any
 func Ꞌappend() Any {
     return Apply(Data_Semigroup.Ꞌappend(), Data_Semigroup.ꞋsemigroupString())
 }
+func Ꞌshow() Any {
+    return Apply(Data_Show.Ꞌshow(), Data_Show.ꞋshowInt())
+}
 func Ꞌadd() Any {
     return Apply(Data_Semiring.Ꞌadd(), Data_Semiring.ꞋsemiringInt())
 }
-func ꞋgreaterThan() Any {
-    return Apply(Data_Ord.ꞋgreaterThan(), Data_Ord.ꞋordInt())
-}
-func Ꞌshow() Any {
-    return Apply(Data_Show.Ꞌshow(), Data_Show.ꞋshowInt())
+func ꞋgreaterThanOrEq() Any {
+    return Apply(Data_Ord.ꞋgreaterThanOrEq(), Data_Ord.ꞋordInt())
 }
 func Ꞌbind() Any {
     return Apply(Control_Bind.Ꞌbind(), Effect.ꞋbindEffect())
 }
 func Ꞌview() Any {
     return func(model Any) Any {
-        return Apply(Ꞌappend(), "=== Bubbletea Example ===\n\n", Apply(Ꞌappend(), model.(Dict)["message"], Apply(Ꞌappend(), "\n\n", "(This is a simple counter that will auto-exit after 10 steps)")))
+        return Apply(Ꞌappend(), "Counter: ", Apply(Ꞌappend(), Apply(Ꞌshow(), model.(Dict)["counter"]), Apply(Ꞌappend(), "\n", Apply(Ꞌappend(), "Press any key to increment\n", Apply(Ꞌappend(), "Will quit automatically after 10 presses\n", "Press Ctrl+C or 'q' to quit immediately")))))
     }
 }
 func Ꞌupdate() Any {
     return func(model Any) Any {
-        return func(v Any) Any {
-            var newStep Any = Apply(Ꞌadd(), model.(Dict)["step"], 1)
-            var newMessage Any = Run(func() Any {
-                var ṩ5 Any = Apply(ꞋgreaterThan(), newStep, 10)
-                if ṩ5 == true {
-                    return "Done! Press any key to exit..."
-                }
-                return Apply(Ꞌappend(), "Step ", Apply(Ꞌappend(), Apply(Ꞌshow(), newStep), " - Press any key to continue"))
-            })
-            var ṩ6 Any = Apply(ꞋgreaterThan(), newStep, 11)
-            if ṩ6 == true {
+        return func(msg Any) Any {
+            var ṩ5 Any = Apply(ꞋisQuitKey(), msg)
+            if ṩ5 == true {
                 return Dict{"model": model, "cmd": Apply(Data_Maybe.ꞋJust(), Bubbletea.Ꞌquit()),}
             }
-            return Dict{"model": Dict{"message": newMessage, "step": newStep,}, "cmd": Data_Maybe.ꞋNothing(),}
+            var newModel Any = Run(func() Any {
+                var ṩ6 Any = Apply(CopyDict, model)
+                ṩ6.(Dict)["counter"] = Apply(Ꞌadd(), model.(Dict)["counter"], 1)
+                return ṩ6
+            })
+            var ṩ7 Any = Apply(ꞋgreaterThanOrEq(), model.(Dict)["counter"], 9)
+            if ṩ7 == true {
+                return Dict{"model": newModel, "cmd": Apply(Data_Maybe.ꞋJust(), Bubbletea.Ꞌquit()),}
+            }
+            return Dict{"model": newModel, "cmd": Data_Maybe.ꞋNothing(),}
         }
     }
 }
@@ -63,22 +64,34 @@ func Ꞌinit() Any {
     }
 }
 func Ꞌmain() Any {
-    return Apply(Control_Bind.Ꞌdiscard(), Control_Bind.ꞋdiscardUnit(), Effect.ꞋbindEffect(), Apply(Effect_Console.Ꞌlog(), "Starting Bubbletea example..."), func(_ Any) Any {
-        var initialModel Any = Dict{"message": "Welcome to Bubbletea! Press any key to start...", "step": 0,}
-        return Apply(Ꞌbind(), Apply(Bubbletea.ꞋnewProgram(), initialModel, Ꞌinit(), Ꞌupdate(), Ꞌview()), func(program Any) Any {
-            return Apply(Ꞌbind(), Apply(Bubbletea.ꞋrunProgram(), program), func(result Any) Any {
-                if Is(result, "Just") {
-                    return Apply(Effect_Console.Ꞌlog(), Apply(Ꞌappend(), "Program error: ", result.(Dict)["value0"]))
-                }
-                if Is(result, "Nothing") {
-                    return Apply(Effect_Console.Ꞌlog(), "Program completed successfully!")
-                }
-                panic("Failed pattern match at Main (line 44, column 3 - line 46, column 53)")
-            })
+    var initialModel Any = Dict{"counter": 0,}
+    return Apply(Ꞌbind(), Apply(Bubbletea.ꞋnewProgram(), initialModel, Ꞌinit(), Ꞌupdate(), Ꞌview()), func(program Any) Any {
+        return Apply(Ꞌbind(), Apply(Bubbletea.ꞋrunProgram(), program), func(result Any) Any {
+            if Is(result, "Nothing") {
+                return Apply(Effect_Console.Ꞌlog(), "Program exited successfully")
+            }
+            if Is(result, "Just") {
+                return Apply(Effect_Console.Ꞌlog(), Apply(Ꞌappend(), "Program failed with error: ", result.(Dict)["value0"]))
+            }
+            panic("Failed pattern match at Main (line 49, column 3 - line 51, column 59)")
         })
     })
 }
 
+
+// Foreign values
+
+var foreign = Foreign("Main")
+
+var ᛌisQuitKey_once Once
+var ᛧisQuitKey Any
+
+func ꞋisQuitKey() Any { 
+    ᛌisQuitKey_once.Do(func() {
+        ᛧisQuitKey = Get(foreign, "isQuitKey")
+    })
+    return ᛧisQuitKey
+}
 
 func main() {
     Run(Ꞌmain())
