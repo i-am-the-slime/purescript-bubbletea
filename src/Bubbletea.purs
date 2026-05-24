@@ -7,8 +7,9 @@ module Bubbletea
   , Step
   , SystemMsg(..)
   , KeyMsg
-  , Key(..)
+  , Rune(..)
   , Mods
+  , noMods
   , MouseEvent
   , MouseAction(..)
   , MouseButton(..)
@@ -20,7 +21,6 @@ module Bubbletea
   , none
   , batch
   , sequence
-  , pureMsg
   , quit
   , interrupt
   , suspend
@@ -43,6 +43,24 @@ module Bubbletea
   , execEffect
   , tick
   , every
+  -- Named key constants (bubbletea v2 KeyCode values)
+  , keyEnter
+  , keyTab
+  , keyShiftTab
+  , keyBackspace
+  , keyDelete
+  , keyEsc
+  , keySpace
+  , keyUp
+  , keyDown
+  , keyLeft
+  , keyRight
+  , keyHome
+  , keyEnd
+  , keyPgUp
+  , keyPgDown
+  , keyInsert
+  , keyF
   ) where
 
 import Prelude
@@ -59,13 +77,21 @@ foreign import data Program :: Type -> Type
 foreign import data Cmd :: Type -> Type
 
 foreign import mapCmdImpl :: forall a b. Fn2 (a -> b) (Cmd a) (Cmd b)
+foreign import applyCmdImpl :: forall a b. Fn2 (Cmd (a -> b)) (Cmd a) (Cmd b)
+foreign import pureCmdImpl :: forall a. Fn1 a (Cmd a)
 
 instance Functor Cmd where
   map = runFn2 mapCmdImpl
 
+instance Apply Cmd where
+  apply = runFn2 applyCmdImpl
+
+instance Applicative Cmd where
+  pure = runFn1 pureCmdImpl
+
 type Init model msg = model /\ Cmd msg
 
-type Step model msg = { model :: model, cmd :: Cmd msg }
+type Step model msg = model /\ Cmd msg
 type Update model msg = model -> Either SystemMsg msg -> Step model msg
 
 type View model = model -> String
@@ -83,36 +109,50 @@ data SystemMsg
   | ForegroundColor String
   | InterruptReceived
 
-type KeyMsg = { key :: Key, mods :: Mods, runes :: String, paste :: Boolean }
+-- | A single Unicode codepoint. Newtype over String for cheap FFI.
+newtype Rune = Rune String
 
-data Key
-  = KeyChar Char
-  | KeyEnter
-  | KeyEsc
-  | KeyTab
-  | KeyShiftTab
-  | KeyBackspace
-  | KeyDelete
-  | KeyUp
-  | KeyDown
-  | KeyLeft
-  | KeyRight
-  | KeyHome
-  | KeyEnd
-  | KeyPgUp
-  | KeyPgDown
-  | KeySpace
-  | KeyF Int
-  | KeyOther String
+derive newtype instance Eq Rune
+derive newtype instance Ord Rune
+derive newtype instance Show Rune
 
-type Mods = { ctrl :: Boolean, alt :: Boolean, shift :: Boolean, meta :: Boolean }
+-- | Mirrors bubbletea v2 `Key`. `code` is the canonical key (Enter, 'a', etc.);
+-- | `text` is the printable input it produced (often equal to code for letters,
+-- | empty for control keys); `baseCode`/`shiftedCode` reveal physical-layout
+-- | info on terminals that report it. `isRepeat` is true for held-key repeats.
+type KeyMsg =
+  { code :: Rune
+  , text :: String
+  , mod :: Mods
+  , baseCode :: Rune
+  , shiftedCode :: Rune
+  , isRepeat :: Boolean
+  }
+
+type Mods =
+  { shift :: Boolean
+  , alt :: Boolean
+  , ctrl :: Boolean
+  , meta :: Boolean
+  , hyper :: Boolean
+  , super :: Boolean
+  , capsLock :: Boolean
+  , numLock :: Boolean
+  , scrollLock :: Boolean
+  }
+
+noMods :: Mods
+noMods =
+  { shift: false, alt: false, ctrl: false, meta: false, hyper: false
+  , super: false, capsLock: false, numLock: false, scrollLock: false
+  }
 
 type MouseEvent =
   { x :: Int
   , y :: Int
   , button :: MouseButton
   , action :: MouseAction
-  , mods :: Mods
+  , mod :: Mods
   }
 
 data MouseAction = MousePress | MouseRelease | MouseMotion | MouseWheel
@@ -121,6 +161,8 @@ data MouseButton
   = MouseLeft
   | MouseMiddle
   | MouseRight
+  | MouseBackward
+  | MouseForward
   | MouseWheelUp
   | MouseWheelDown
   | MouseWheelLeft
@@ -185,11 +227,6 @@ foreign import sequenceImpl :: forall msg. Fn1 (Array (Cmd msg)) (Cmd msg)
 sequence :: forall msg. Array (Cmd msg) -> Cmd msg
 sequence = runFn1 sequenceImpl
 
-foreign import pureMsgImpl :: forall msg. Fn1 msg (Cmd msg)
-
-pureMsg :: forall msg. msg -> Cmd msg
-pureMsg = runFn1 pureMsgImpl
-
 foreign import quit :: forall msg. Cmd msg
 foreign import interrupt :: forall msg. Cmd msg
 foreign import suspend :: forall msg. Cmd msg
@@ -233,3 +270,29 @@ foreign import everyImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
 
 every :: forall msg. Milliseconds -> Effect msg -> Cmd msg
 every = runFn2 everyImpl
+
+--------------------------------------------------------------------------------
+-- Named key constants. Mirror `tea.KeyXxx` rune values from bubbletea v2.
+--------------------------------------------------------------------------------
+
+foreign import keyEnter :: Rune
+foreign import keyTab :: Rune
+foreign import keyShiftTab :: Rune
+foreign import keyBackspace :: Rune
+foreign import keyDelete :: Rune
+foreign import keyEsc :: Rune
+foreign import keySpace :: Rune
+foreign import keyUp :: Rune
+foreign import keyDown :: Rune
+foreign import keyLeft :: Rune
+foreign import keyRight :: Rune
+foreign import keyHome :: Rune
+foreign import keyEnd :: Rune
+foreign import keyPgUp :: Rune
+foreign import keyPgDown :: Rune
+foreign import keyInsert :: Rune
+
+foreign import keyFImpl :: Fn1 Int Rune
+
+keyF :: Int -> Rune
+keyF = runFn1 keyFImpl
