@@ -11,9 +11,9 @@ import (
 	. "github.com/purescript-native/go-runtime"
 )
 
-// userMsg wraps a PureScript-side user message so the runtime can
+// UserMsg wraps a PureScript-side user message so the runtime can
 // distinguish it from bubbletea's built-in system messages.
-type userMsg struct{ Msg Any }
+type UserMsg struct{ Msg Any }
 
 type teaModel struct {
 	data    Any
@@ -153,7 +153,7 @@ func parseHexColor(s string) color.Color {
 
 func wrapMsg(raw tea.Msg) Any {
 	switch m := raw.(type) {
-	case userMsg:
+	case UserMsg:
 		return right(m.Msg)
 	case tea.KeyPressMsg:
 		return left(sysCtor("KeyPress", keyToDict(tea.Key(m))))
@@ -183,9 +183,9 @@ func wrapMsg(raw tea.Msg) Any {
 		return left(sysCtor("ForegroundColor", colorHex(m.Color)))
 	}
 	// Anything we don't explicitly recognize is a bubbles-component cmd
-	// result that wasn't routed through userMsg. That's a wiring bug in the
+	// result that wasn't routed through UserMsg. That's a wiring bug in the
 	// component FFI — every component cmd must wrap its native tea.Msg in
-	// userMsg{Msg: <opaque PS msg>} before returning.
+	// UserMsg{Msg: <opaque PS msg>} before returning.
 	return right(raw)
 }
 
@@ -312,7 +312,7 @@ func init() {
 
 	exports["sendImpl"] = func(program_, msg_ Any) Any {
 		program := program_.(*tea.Program)
-		program.Send(userMsg{Msg: msg_})
+		program.Send(UserMsg{Msg: msg_})
 		return nil
 	}
 
@@ -344,7 +344,7 @@ func init() {
 
 	exports["pureCmdImpl"] = func(msg_ Any) Any {
 		msg := msg_
-		return tea.Cmd(func() tea.Msg { return userMsg{Msg: msg} })
+		return tea.Cmd(func() tea.Msg { return UserMsg{Msg: msg} })
 	}
 
 	exports["mapCmdImpl"] = func(f_, cmd_ Any) Any {
@@ -358,8 +358,8 @@ func init() {
 			if r == nil {
 				return nil
 			}
-			if u, ok := r.(userMsg); ok {
-				return userMsg{Msg: f(u.Msg)}
+			if u, ok := r.(UserMsg); ok {
+				return UserMsg{Msg: f(u.Msg)}
 			}
 			return r
 		})
@@ -376,7 +376,7 @@ func init() {
 			if mf == nil {
 				return nil
 			}
-			uf, ok := mf.(userMsg)
+			uf, ok := mf.(UserMsg)
 			if !ok {
 				return mf
 			}
@@ -385,11 +385,11 @@ func init() {
 			if ma == nil {
 				return nil
 			}
-			ua, ok := ma.(userMsg)
+			ua, ok := ma.(UserMsg)
 			if !ok {
 				return ma
 			}
-			return userMsg{Msg: f(ua.Msg)}
+			return UserMsg{Msg: f(ua.Msg)}
 		})
 	}
 
@@ -412,7 +412,7 @@ func init() {
 	exports["execEffectImpl"] = func(eff_ Any) Any {
 		eff := eff_.(func() Any)
 		return tea.Cmd(func() tea.Msg {
-			return userMsg{Msg: eff()}
+			return UserMsg{Msg: eff()}
 		})
 	}
 
@@ -435,7 +435,7 @@ func init() {
 			}
 			runRegister := register(resolve).(func() Any)
 			runRegister()
-			return userMsg{Msg: <-ch}
+			return UserMsg{Msg: <-ch}
 		})
 	}
 
@@ -444,7 +444,7 @@ func init() {
 		eff := eff_.(func() Any)
 		dur := time.Duration(ms) * time.Millisecond
 		return tea.Tick(dur, func(_ time.Time) tea.Msg {
-			return userMsg{Msg: eff()}
+			return UserMsg{Msg: eff()}
 		})
 	}
 
@@ -453,7 +453,7 @@ func init() {
 		eff := eff_.(func() Any)
 		dur := time.Duration(ms) * time.Millisecond
 		return tea.Every(dur, func(_ time.Time) tea.Msg {
-			return userMsg{Msg: eff()}
+			return UserMsg{Msg: eff()}
 		})
 	}
 
