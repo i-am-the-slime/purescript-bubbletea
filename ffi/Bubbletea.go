@@ -159,31 +159,31 @@ func wrapMsg(raw tea.Msg) Any {
 	case UserMsg:
 		return right(m.Msg)
 	case tea.KeyPressMsg:
-		return left(sysCtor("KeyPress", keyToDict(tea.Key(m))))
+		return left(sysWithRaw(sysCtor("KeyPress", keyToDict(tea.Key(m))), raw))
 	case tea.KeyReleaseMsg:
-		return left(sysCtor("KeyRelease", keyToDict(tea.Key(m))))
+		return left(sysWithRaw(sysCtor("KeyRelease", keyToDict(tea.Key(m))), raw))
 	case tea.WindowSizeMsg:
-		return left(sysCtor("Resize", Dict{"width": m.Width, "height": m.Height}))
+		return left(sysWithRaw(sysCtor("Resize", Dict{"width": m.Width, "height": m.Height}), raw))
 	case tea.MouseClickMsg:
-		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MousePress")))
+		return left(sysWithRaw(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MousePress")), raw))
 	case tea.MouseReleaseMsg:
-		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseRelease")))
+		return left(sysWithRaw(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseRelease")), raw))
 	case tea.MouseMotionMsg:
-		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseMotion")))
+		return left(sysWithRaw(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseMotion")), raw))
 	case tea.MouseWheelMsg:
-		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseWheel")))
+		return left(sysWithRaw(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseWheel")), raw))
 	case tea.FocusMsg:
-		return left(sysNullary("Focus"))
+		return left(sysWithRaw(sysNullary("Focus"), raw))
 	case tea.BlurMsg:
-		return left(sysNullary("Blur"))
+		return left(sysWithRaw(sysNullary("Blur"), raw))
 	case tea.PasteMsg:
-		return left(sysCtor("Paste", string(m)))
+		return left(sysWithRaw(sysCtor("Paste", string(m)), raw))
 	case tea.CursorPositionMsg:
-		return left(sysCtor("CursorPosition", Dict{"row": m.Y, "col": m.X}))
+		return left(sysWithRaw(sysCtor("CursorPosition", Dict{"row": m.Y, "col": m.X}), raw))
 	case tea.BackgroundColorMsg:
-		return left(sysCtor("BackgroundColor", colorHex(m.Color)))
+		return left(sysWithRaw(sysCtor("BackgroundColor", colorHex(m.Color)), raw))
 	case tea.ForegroundColorMsg:
-		return left(sysCtor("ForegroundColor", colorHex(m.Color)))
+		return left(sysWithRaw(sysCtor("ForegroundColor", colorHex(m.Color)), raw))
 	}
 	// Unrecognized native msgs are built-in bubbletea state we don't expose
 	// (color profile detection, terminal capabilities, etc.). Drop them —
@@ -200,6 +200,30 @@ func sysCtor(name string, payload Any) Dict {
 }
 
 func sysNullary(name string) Dict { return Dict{name: true} }
+
+// sysWithRaw stashes the original native tea.Msg on a SystemMsg dict so that
+// component FFIs can forward it to their underlying Update (e.g. textinput
+// needs the original tea.KeyPressMsg, not the PS-side key dict). PS pattern
+// matching ignores the "_raw" key.
+func sysWithRaw(d Dict, raw tea.Msg) Dict {
+	d["_raw"] = raw
+	return d
+}
+
+// SysMsgRaw extracts the native tea.Msg stashed by sysWithRaw. Exposed to
+// other FFI packages so component bindings (textinput, viewport, etc.) can
+// forward a SystemMsg dict into their bubbles-side Update.
+func SysMsgRaw(sys Any) tea.Msg {
+	d, ok := sys.(Dict)
+	if !ok {
+		return nil
+	}
+	r, ok := d["_raw"]
+	if !ok || r == nil {
+		return nil
+	}
+	return r.(tea.Msg)
+}
 
 func keyToDict(k tea.Key) Dict {
 	return Dict{
