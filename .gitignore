@@ -1,0 +1,6 @@
+.spago/
+output/
+examples/*/output/
+examples/*/counter
+examples/*/spinner
+examples/*/basic

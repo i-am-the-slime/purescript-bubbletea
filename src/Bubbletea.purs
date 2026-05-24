@@ -31,6 +31,8 @@ module Bubbletea
   , suspend
   , clearScreen
   , execEffect
+  , execAsync
+  , execAff
   , tick
   , every
   , requestWindowSize
@@ -65,6 +67,8 @@ import Data.Maybe (Maybe(..))
 import Data.Time.Duration (Milliseconds)
 import Data.Tuple.Nested (type (/\))
 import Effect (Effect)
+import Effect.Aff (Aff, launchAff_)
+import Effect.Class (liftEffect)
 import Effect.Uncurried (EffectFn1, EffectFn2, runEffectFn1, runEffectFn2)
 
 foreign import data Program :: Type -> Type
@@ -147,7 +151,11 @@ data SystemMsg
   | ForegroundColor String
   | InterruptReceived
 
-newtype Rune = Rune String
+-- | A bubbletea key code. Most printable keys have `Rune` equal to their
+-- | Unicode codepoint (e.g. `Rune 97` is 'a'). Special keys (arrows, function
+-- | keys) use codepoints above `unicode.MaxRune` and won't round-trip through
+-- | UTF-8 — compare them via the exported constants (`keyUp`, `keyEnter`, …).
+newtype Rune = Rune Int
 
 derive newtype instance Eq Rune
 derive newtype instance Ord Rune
@@ -277,6 +285,23 @@ foreign import execEffectImpl :: forall msg. Fn1 (Effect msg) (Cmd msg)
 
 execEffect :: forall msg. Effect msg -> Cmd msg
 execEffect = runFn1 execEffectImpl
+
+foreign import execAsyncImpl
+  :: forall msg. Fn1 ((msg -> Effect Unit) -> Effect Unit) (Cmd msg)
+
+-- | Build a `Cmd` from a callback-style async operation. The supplied function
+-- | receives a `resolve` continuation and is run on a Bubble Tea worker
+-- | goroutine — it must call `resolve` exactly once when the result is ready.
+execAsync :: forall msg. ((msg -> Effect Unit) -> Effect Unit) -> Cmd msg
+execAsync = runFn1 execAsyncImpl
+
+-- | Build a `Cmd` from an `Aff` action. Errors crash the worker goroutine;
+-- | handle them in the `Aff` itself if you want them surfaced as messages.
+execAff :: forall msg. Aff msg -> Cmd msg
+execAff aff = execAsync \resolve ->
+  launchAff_ do
+    msg <- aff
+    resolve msg # liftEffect
 
 foreign import tickImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
 

@@ -5,6 +5,9 @@ package Bubbletea
 import . "github.com/purescript-native/go-runtime"
 
 import (
+	"project.localhost/purescript-native/output/Control.Bind"
+	"project.localhost/purescript-native/output/Effect.Aff"
+	"project.localhost/purescript-native/output/Effect.Class"
 	"project.localhost/purescript-native/output/Data.Show"
 	"project.localhost/purescript-native/output/Data.Ord"
 	"project.localhost/purescript-native/output/Data.Function.Uncurried"
@@ -15,6 +18,12 @@ import (
 
 type _ = Any
 
+func Ꞌbind() Any {
+    return Apply(Control_Bind.Ꞌbind(), Effect_Aff.ꞋbindAff())
+}
+func ꞋliftEffect() Any {
+    return Apply(Effect_Class.ꞋliftEffect(), Effect_Aff.ꞋmonadEffectAff())
+}
 func ꞋRune() Any {
     return func(x Any) Any {
         return x
@@ -337,10 +346,10 @@ return ᛧCursorBar
 
 
 func ꞋshowRune() Any {
-    return Data_Show.ꞋshowString()
+    return Data_Show.ꞋshowInt()
 }
 func ꞋordRune() Any {
-    return Data_Ord.ꞋordString()
+    return Data_Ord.ꞋordInt()
 }
 
 var ᛌfunctorCmd_once Once
@@ -355,7 +364,7 @@ return ᛧfunctorCmd
 
 
 func ꞋeqRune() Any {
-    return Data_Eq.ꞋeqString()
+    return Data_Eq.ꞋeqInt()
 }
 
 var ᛌapplyCmd_once Once
@@ -423,6 +432,18 @@ func ꞋkeyF() Any {
 }
 func ꞋexecEffect() Any {
     return Apply(Data_Function_Uncurried.ꞋrunFn1(), ꞋexecEffectImpl())
+}
+func ꞋexecAsync() Any {
+    return Apply(Data_Function_Uncurried.ꞋrunFn1(), ꞋexecAsyncImpl())
+}
+func ꞋexecAff() Any {
+    return func(aff Any) Any {
+        return Apply(ꞋexecAsync(), func(resolve Any) Any {
+            return Apply(Effect_Aff.ꞋlaunchAff_(), Apply(Ꞌbind(), aff, func(msg Any) Any {
+                return Apply(ꞋliftEffect(), Apply(resolve, msg))
+            }))
+        })
+    }
 }
 func Ꞌevery() Any {
     return Apply(Data_Function_Uncurried.ꞋrunFn2(), ꞋeveryImpl())
@@ -651,6 +672,16 @@ func ꞋexecEffectImpl() Any {
         ᛧexecEffectImpl = Get(foreign, "execEffectImpl")
     })
     return ᛧexecEffectImpl
+}
+
+var ᛌexecAsyncImpl_once Once
+var ᛧexecAsyncImpl Any
+
+func ꞋexecAsyncImpl() Any { 
+    ᛌexecAsyncImpl_once.Do(func() {
+        ᛧexecAsyncImpl = Get(foreign, "execAsyncImpl")
+    })
+    return ᛧexecAsyncImpl
 }
 
 var ᛌtickImpl_once Once

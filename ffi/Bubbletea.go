@@ -199,11 +199,11 @@ func sysNullary(name string) Dict { return Dict{name: true} }
 
 func keyToDict(k tea.Key) Dict {
 	return Dict{
-		"code":        string(k.Code),
+		"code":        int(k.Code),
 		"text":        k.Text,
 		"mod":         modToDict(k.Mod),
-		"baseCode":    string(k.BaseCode),
-		"shiftedCode": string(k.ShiftedCode),
+		"baseCode":    int(k.BaseCode),
+		"shiftedCode": int(k.ShiftedCode),
 		"isRepeat":    k.IsRepeat,
 	}
 }
@@ -415,6 +415,29 @@ func init() {
 		})
 	}
 
+	// execAsyncImpl :: ((msg -> Effect Unit) -> Effect Unit) -> Cmd msg
+	// PS hands us a "register" Effect that, when run, will eventually call the
+	// resolve callback exactly once. The tea.Cmd blocks in its goroutine on a
+	// 1-buffered channel until that happens.
+	exports["execAsyncImpl"] = func(register_ Any) Any {
+		register := register_.(func(Any) Any)
+		return tea.Cmd(func() tea.Msg {
+			ch := make(chan Any, 1)
+			resolve := func(msg Any) Any {
+				return func() Any {
+					select {
+					case ch <- msg:
+					default:
+					}
+					return nil
+				}
+			}
+			runRegister := register(resolve).(func() Any)
+			runRegister()
+			return userMsg{Msg: <-ch}
+		})
+	}
+
 	exports["tickImpl"] = func(ms_, eff_ Any) Any {
 		ms := ms_.(float64)
 		eff := eff_.(func() Any)
@@ -433,21 +456,21 @@ func init() {
 		})
 	}
 
-	exports["keyEnter"] = "\r"
-	exports["keyTab"] = "\t"
-	exports["keyBackspace"] = "\x7f"
-	exports["keyEsc"] = "\x1b"
-	exports["keySpace"] = " "
-	exports["keyDelete"] = string(rune(tea.KeyDelete))
-	exports["keyUp"] = string(rune(tea.KeyUp))
-	exports["keyDown"] = string(rune(tea.KeyDown))
-	exports["keyLeft"] = string(rune(tea.KeyLeft))
-	exports["keyRight"] = string(rune(tea.KeyRight))
-	exports["keyHome"] = string(rune(tea.KeyHome))
-	exports["keyEnd"] = string(rune(tea.KeyEnd))
-	exports["keyPgUp"] = string(rune(tea.KeyPgUp))
-	exports["keyPgDown"] = string(rune(tea.KeyPgDown))
-	exports["keyInsert"] = string(rune(tea.KeyInsert))
+	exports["keyEnter"] = int('\r')
+	exports["keyTab"] = int('\t')
+	exports["keyBackspace"] = int('\x7f')
+	exports["keyEsc"] = int('\x1b')
+	exports["keySpace"] = int(' ')
+	exports["keyDelete"] = int(tea.KeyDelete)
+	exports["keyUp"] = int(tea.KeyUp)
+	exports["keyDown"] = int(tea.KeyDown)
+	exports["keyLeft"] = int(tea.KeyLeft)
+	exports["keyRight"] = int(tea.KeyRight)
+	exports["keyHome"] = int(tea.KeyHome)
+	exports["keyEnd"] = int(tea.KeyEnd)
+	exports["keyPgUp"] = int(tea.KeyPgUp)
+	exports["keyPgDown"] = int(tea.KeyPgDown)
+	exports["keyInsert"] = int(tea.KeyInsert)
 
 	exports["keyFImpl"] = func(n_ Any) Any {
 		fKeys := []rune{
@@ -456,8 +479,8 @@ func init() {
 		}
 		n := n_.(int)
 		if n < 1 || n > len(fKeys) {
-			return ""
+			return 0
 		}
-		return string(fKeys[n-1])
+		return int(fKeys[n-1])
 	}
 }

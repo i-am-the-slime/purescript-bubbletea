@@ -2,6 +2,7 @@ package:
   name: bubbletea
   dependencies:
     - effect
+    - aff
     - prelude
     - maybe
     - arrays

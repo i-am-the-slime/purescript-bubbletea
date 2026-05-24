@@ -7,14 +7,13 @@ import _ "project.localhost/purescript-native/ffi-loader"
 import (
 	"project.localhost/purescript-native/output/Data.Semigroup"
 	"project.localhost/purescript-native/output/Data.Show"
-	"project.localhost/purescript-native/output/Data.HeytingAlgebra"
-	"project.localhost/purescript-native/output/Data.Eq"
-	"project.localhost/purescript-native/output/Bubbletea"
 	"project.localhost/purescript-native/output/Data.Semiring"
 	"project.localhost/purescript-native/output/Data.Ring"
 	"project.localhost/purescript-native/output/Control.Applicative"
+	"project.localhost/purescript-native/output/Bubbletea"
 	"project.localhost/purescript-native/output/Control.Bind"
 	"project.localhost/purescript-native/output/Effect"
+	"project.localhost/purescript-native/output/Bubbletea.Key"
 	"project.localhost/purescript-native/output/Data.Tuple"
 	"project.localhost/purescript-native/output/Data.Unit"
 )
@@ -26,15 +25,6 @@ func Ꞌappend() Any {
 }
 func Ꞌshow() Any {
     return Apply(Data_Show.Ꞌshow(), Data_Show.ꞋshowInt())
-}
-func Ꞌdisj() Any {
-    return Apply(Data_HeytingAlgebra.Ꞌdisj(), Data_HeytingAlgebra.ꞋheytingAlgebraBoolean())
-}
-func Ꞌeq() Any {
-    return Apply(Data_Eq.Ꞌeq(), Bubbletea.ꞋeqRune())
-}
-func Ꞌeq1() Any {
-    return Apply(Data_Eq.Ꞌeq(), Data_Eq.ꞋeqString())
 }
 func Ꞌadd() Any {
     return Apply(Data_Semiring.Ꞌadd(), Data_Semiring.ꞋsemiringInt())
@@ -65,12 +55,21 @@ return ᛧReset
 
 func Ꞌview() Any {
     return func(model Any) Any {
-        var content Any = Apply(Ꞌappend(), "Counter: ", Apply(Ꞌappend(), Apply(Ꞌshow(), model.(Dict)["count"]), Apply(Ꞌappend(), "\n\n", Apply(Ꞌappend(), "  ↑ / ↓  adjust\n", Apply(Ꞌappend(), "  r      reset\n", "  enter, q  quit\n")))))
-        var v Any = Apply(Bubbletea.ꞋdefaultView(), content)
-        var ṩ5 Any = Apply(CopyDict, v)
-        ṩ5.(Dict)["altScreen"] = false
-        return ṩ5
+        var content Any = Apply(Ꞌappend(), "Counter: ", Apply(Ꞌappend(), Apply(Ꞌshow(), model.(Dict)["count"]), Apply(Ꞌappend(), "\n\n", Apply(Ꞌappend(), "  ↑/k     increment\n", Apply(Ꞌappend(), "  ↓/j     decrement\n", Apply(Ꞌappend(), "  r       reset\n", "  q/enter quit\n"))))))
+        return Apply(Bubbletea.ꞋdefaultView(), content)
     }
+}
+func ꞋupKey() Any {
+    return Apply(Bubbletea_Key.ꞋwithHelp(), "↑/k", "increment", Apply(Bubbletea_Key.Ꞌbinding(), Dict{"runes": []Any{Bubbletea.ꞋkeyUp()}, "texts": []Any{"k"},}))
+}
+func ꞋresetKey() Any {
+    return Apply(Bubbletea_Key.ꞋwithHelp(), "r", "reset", Apply(Bubbletea_Key.Ꞌbinding(), Dict{"runes": []Any{}, "texts": []Any{"r"},}))
+}
+func ꞋquitKey() Any {
+    return Apply(Bubbletea_Key.ꞋwithHelp(), "q/enter", "quit", Apply(Bubbletea_Key.Ꞌbinding(), Dict{"runes": []Any{Bubbletea.ꞋkeyEnter(), Bubbletea.ꞋkeyEsc()}, "texts": []Any{"q"},}))
+}
+func ꞋdownKey() Any {
+    return Apply(Bubbletea_Key.ꞋwithHelp(), "↓/j", "decrement", Apply(Bubbletea_Key.Ꞌbinding(), Dict{"runes": []Any{Bubbletea.ꞋkeyDown()}, "texts": []Any{"j"},}))
 }
 func Ꞌupdate() Any {
     return func(model Any) Any {
@@ -79,24 +78,24 @@ func Ꞌupdate() Any {
                 return Apply(Data_Tuple.ꞋTuple(), Dict{"count": 0,}, Bubbletea.Ꞌnone())
             }
             if Is(v, "Left") && Is(v.(Dict)["value0"], "KeyPress") {
-                if Apply(Ꞌdisj(), Apply(Ꞌeq(), v.(Dict)["value0"].(Dict)["value0"].(Dict)["code"], Bubbletea.ꞋkeyEnter()), Apply(Ꞌeq1(), v.(Dict)["value0"].(Dict)["value0"].(Dict)["text"], "q")) == true {
+                if Apply(Bubbletea_Key.Ꞌmatches(), ꞋquitKey(), v.(Dict)["value0"].(Dict)["value0"]) == true {
                     return Apply(Data_Tuple.ꞋTuple(), model, Bubbletea.Ꞌquit())
                 }
-                if Apply(Ꞌeq(), v.(Dict)["value0"].(Dict)["value0"].(Dict)["code"], Bubbletea.ꞋkeyUp()) == true {
+                if Apply(Bubbletea_Key.Ꞌmatches(), ꞋupKey(), v.(Dict)["value0"].(Dict)["value0"]) == true {
+                    return Apply(Data_Tuple.ꞋTuple(), Run(func() Any {
+                        var ṩ7 Any = Apply(CopyDict, model)
+                        ṩ7.(Dict)["count"] = Apply(Ꞌadd(), model.(Dict)["count"], 1)
+                        return ṩ7
+                    }), Bubbletea.Ꞌnone())
+                }
+                if Apply(Bubbletea_Key.Ꞌmatches(), ꞋdownKey(), v.(Dict)["value0"].(Dict)["value0"]) == true {
                     return Apply(Data_Tuple.ꞋTuple(), Run(func() Any {
                         var ṩ8 Any = Apply(CopyDict, model)
-                        ṩ8.(Dict)["count"] = Apply(Ꞌadd(), model.(Dict)["count"], 1)
+                        ṩ8.(Dict)["count"] = Apply(Ꞌsub(), model.(Dict)["count"], 1)
                         return ṩ8
                     }), Bubbletea.Ꞌnone())
                 }
-                if Apply(Ꞌeq(), v.(Dict)["value0"].(Dict)["value0"].(Dict)["code"], Bubbletea.ꞋkeyDown()) == true {
-                    return Apply(Data_Tuple.ꞋTuple(), Run(func() Any {
-                        var ṩ9 Any = Apply(CopyDict, model)
-                        ṩ9.(Dict)["count"] = Apply(Ꞌsub(), model.(Dict)["count"], 1)
-                        return ṩ9
-                    }), Bubbletea.Ꞌnone())
-                }
-                if Apply(Ꞌeq1(), v.(Dict)["value0"].(Dict)["value0"].(Dict)["text"], "r") == true {
+                if Apply(Bubbletea_Key.Ꞌmatches(), ꞋresetKey(), v.(Dict)["value0"].(Dict)["value0"]) == true {
                     return Apply(Data_Tuple.ꞋTuple(), model, Apply(Ꞌpure(), ꞋReset()))
                 }
             }

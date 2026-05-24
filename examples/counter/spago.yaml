@@ -2,6 +2,7 @@ package:
   name: bubbletea-counter-example
   dependencies:
     - effect
+    - aff
     - prelude
     - either
     - tuples
