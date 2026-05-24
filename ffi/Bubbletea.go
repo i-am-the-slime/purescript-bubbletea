@@ -31,6 +31,9 @@ func (m teaModel) Init() tea.Cmd {
 
 func (m teaModel) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 	either := wrapMsg(rawMsg)
+	if either == nil {
+		return m, nil
+	}
 	result := Apply(m.update, m.data, either).(Dict)
 	m.data = result["value0"]
 	cmd := result["value1"]
@@ -182,11 +185,11 @@ func wrapMsg(raw tea.Msg) Any {
 	case tea.ForegroundColorMsg:
 		return left(sysCtor("ForegroundColor", colorHex(m.Color)))
 	}
-	// Anything we don't explicitly recognize is a bubbles-component cmd
-	// result that wasn't routed through UserMsg. That's a wiring bug in the
-	// component FFI — every component cmd must wrap its native tea.Msg in
-	// UserMsg{Msg: <opaque PS msg>} before returning.
-	return right(raw)
+	// Unrecognized native msgs are built-in bubbletea state we don't expose
+	// (color profile detection, terminal capabilities, etc.). Drop them —
+	// component cmd outputs must wrap themselves in UserMsg so they hit the
+	// UserMsg case above.
+	return nil
 }
 
 func left(v Any) Dict  { return Dict{"Left": true, "value0": v} }
