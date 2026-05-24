@@ -2,260 +2,462 @@ package bubbletea
 
 import (
 	"fmt"
-	"log"
-	"os"
+	"image/color"
+	"strconv"
+	"strings"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "github.com/charmbracelet/bubbletea/v2"
 	. "github.com/purescript-native/go-runtime"
 )
 
-type model struct {
-	data   Any
-	init   Any
-	update Any
-	view   Any
-}
-
+// userMsg wraps a PureScript-side user message so the runtime can
+// distinguish it from bubbletea's built-in system messages.
 type userMsg struct{ Msg Any }
 
-func (m *model) UpdateData(data Any) {
-	m.data = data
+type teaModel struct {
+	data    Any
+	initCmd Any
+	update  Any
+	view    Any
 }
 
-func (m model) Init() tea.Cmd {
-	init := m.init.(func(Any) Any)
-	result := init(m.data)
-	if result == nil {
+func (m teaModel) Init() tea.Cmd {
+	if m.initCmd == nil {
 		return nil
 	}
-	
-	// Handle Data.Maybe types - check if it's a Dict first
-	if resultDict, ok := result.(Dict); ok {
-		// Check for Maybe.Nothing
-		if _, hasNothing := resultDict["Nothing"]; hasNothing {
-			return nil
-		}
-		// Check for Maybe.Just
-		if _, hasJust := resultDict["Just"]; hasJust {
-			if value, hasValue := resultDict["value0"]; hasValue {
-				result = value
-			} else {
-				return nil
-			}
-		}
-		// If it's a Dict but not a Maybe type, treat it as no command for now
-		// This is safer than panicking
-		return nil
-	}
-	
-	// If result is not nil and not a Dict, try to use it as a command
-	return func() tea.Msg {
-		switch result := result.(type) {
-		case tea.Cmd:
-			return result()
-		case func() tea.Msg:
-			return result()
-		case func() Any:
-			msg_ := result()
-			if msg_ == nil {
-				return nil
-			}
-			return msg_.(tea.Msg)
-		default:
-			// Instead of panicking, log the error and return nil
-			// This prevents the application from crashing
-			log.Printf("Warning: Unknown init result type %T, returning no command", result)
-			return nil
-		}
-	}
+	return m.initCmd.(tea.Cmd)
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// Handle curried function: update :: model -> message -> result
-	update := m.update.(func(Any) Any)
-	updateWithModel := update(m.data).(func(Any) Any)
-	result_ := updateWithModel(msg)
-	result := result_.(Dict)
-	newData := result["model"]
-	m.data = newData
-	cmd_ := result["cmd"]
-	if cmd_ == nil {
+func (m teaModel) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
+	either := wrapMsg(rawMsg)
+	if either == nil {
 		return m, nil
 	}
-	
-	// Handle Data.Maybe types for cmd
-	if cmdDict, ok := cmd_.(Dict); ok {
-		if _, hasNothing := cmdDict["Nothing"]; hasNothing {
-			return m, nil
-		}
-		// Handle Data.Maybe.Just case
-		if _, hasJust := cmdDict["Just"]; hasJust {
-			if value, hasValue := cmdDict["value0"]; hasValue {
-				cmd_ = value
-			}
+	result := Apply(m.update, m.data, either).(Dict)
+	m.data = result["value0"]
+	cmd := result["value1"]
+	if cmd == nil {
+		return m, nil
+	}
+	return m, cmd.(tea.Cmd)
+}
+
+func (m teaModel) View() tea.View {
+	spec := Apply(m.view, m.data).(Dict)
+	v := tea.NewView(spec["content"].(string))
+	if spec["altScreen"].(bool) {
+		v.AltScreen = true
+	}
+	if t := unwrapMaybeString(spec["windowTitle"]); t != "" {
+		v.WindowTitle = t
+	}
+	if cur := unwrapMaybeDict(spec["cursor"]); cur != nil {
+		v.Cursor = buildCursor(cur)
+	}
+	if bg := unwrapMaybeString(spec["backgroundColor"]); bg != "" {
+		if c := parseHexColor(bg); c != nil {
+			v.BackgroundColor = c
 		}
 	}
-	
-	switch cmd := cmd_.(type) {
-	case tea.Cmd:
-		return m, cmd
-	case func() Any:
-		return m, func() tea.Msg {
-			r_ := cmd()
-			if r_ == nil {
-				return nil
-			}
-			return r_.(tea.Msg)
+	if fg := unwrapMaybeString(spec["foregroundColor"]); fg != "" {
+		if c := parseHexColor(fg); c != nil {
+			v.ForegroundColor = c
 		}
-	default:
-		err := fmt.Sprintf("Unknown cmd type %T\n", cmd)
-		panic(err)
-		return nil, nil
+	}
+	v.MouseMode = parseMouseMode(spec["mouseMode"])
+	v.ReportFocus = spec["reportFocus"].(bool)
+	v.DisableBracketedPasteMode = spec["disableBracketedPaste"].(bool)
+	v.DisableKeyEnhancements = spec["disableKeyEnhancements"].(bool)
+	v.KeyReleases = spec["keyReleases"].(bool)
+	v.UniformKeyLayout = spec["uniformKeyLayout"].(bool)
+	return v
+}
+
+func buildCursor(d Dict) *tea.Cursor {
+	c := tea.NewCursor(d["x"].(int), d["y"].(int))
+	c.Blink = d["blink"].(bool)
+	c.Shape = parseCursorShape(d["shape"])
+	if col := unwrapMaybeString(d["color"]); col != "" {
+		if rgb := parseHexColor(col); rgb != nil {
+			c.Color = rgb
+		}
+	}
+	return c
+}
+
+func parseCursorShape(v Any) tea.CursorShape {
+	d, ok := v.(Dict)
+	if !ok {
+		return tea.CursorBlock
+	}
+	if d["CursorUnderline"] == true {
+		return tea.CursorUnderline
+	}
+	if d["CursorBar"] == true {
+		return tea.CursorBar
+	}
+	return tea.CursorBlock
+}
+
+func parseMouseMode(v Any) tea.MouseMode {
+	d, ok := v.(Dict)
+	if !ok {
+		return tea.MouseModeNone
+	}
+	if d["MouseModeCellMotion"] == true {
+		return tea.MouseModeCellMotion
+	}
+	if d["MouseModeAllMotion"] == true {
+		return tea.MouseModeAllMotion
+	}
+	return tea.MouseModeNone
+}
+
+func unwrapMaybeString(v Any) string {
+	d, ok := v.(Dict)
+	if !ok {
+		return ""
+	}
+	if d["Just"] == true {
+		if s, ok := d["value0"].(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+func unwrapMaybeDict(v Any) Dict {
+	d, ok := v.(Dict)
+	if !ok {
+		return nil
+	}
+	if d["Just"] == true {
+		if inner, ok := d["value0"].(Dict); ok {
+			return inner
+		}
+	}
+	return nil
+}
+
+func parseHexColor(s string) color.Color {
+	s = strings.TrimPrefix(s, "#")
+	if len(s) != 6 {
+		return nil
+	}
+	r, e1 := strconv.ParseUint(s[0:2], 16, 8)
+	g, e2 := strconv.ParseUint(s[2:4], 16, 8)
+	b, e3 := strconv.ParseUint(s[4:6], 16, 8)
+	if e1 != nil || e2 != nil || e3 != nil {
+		return nil
+	}
+	return color.RGBA{R: uint8(r), G: uint8(g), B: uint8(b), A: 0xff}
+}
+
+func wrapMsg(raw tea.Msg) Any {
+	switch m := raw.(type) {
+	case userMsg:
+		return right(m.Msg)
+	case tea.KeyPressMsg:
+		return left(sysCtor("KeyPress", keyToDict(tea.Key(m))))
+	case tea.KeyReleaseMsg:
+		return left(sysCtor("KeyRelease", keyToDict(tea.Key(m))))
+	case tea.WindowSizeMsg:
+		return left(sysCtor("Resize", Dict{"width": m.Width, "height": m.Height}))
+	case tea.MouseClickMsg:
+		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MousePress")))
+	case tea.MouseReleaseMsg:
+		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseRelease")))
+	case tea.MouseMotionMsg:
+		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseMotion")))
+	case tea.MouseWheelMsg:
+		return left(sysCtor("Mouse", mouseToDict(tea.Mouse(m), "MouseWheel")))
+	case tea.FocusMsg:
+		return left(sysNullary("Focus"))
+	case tea.BlurMsg:
+		return left(sysNullary("Blur"))
+	case tea.PasteMsg:
+		return left(sysCtor("Paste", string(m)))
+	case tea.CursorPositionMsg:
+		return left(sysCtor("CursorPosition", Dict{"row": m.Y, "col": m.X}))
+	case tea.BackgroundColorMsg:
+		return left(sysCtor("BackgroundColor", colorHex(m.Color)))
+	case tea.ForegroundColorMsg:
+		return left(sysCtor("ForegroundColor", colorHex(m.Color)))
+	}
+	return nil
+}
+
+func left(v Any) Dict  { return Dict{"Left": true, "value0": v} }
+func right(v Any) Dict { return Dict{"Right": true, "value0": v} }
+
+func sysCtor(name string, payload Any) Dict {
+	return Dict{name: true, "value0": payload}
+}
+
+func sysNullary(name string) Dict { return Dict{name: true} }
+
+func keyToDict(k tea.Key) Dict {
+	return Dict{
+		"code":        string(k.Code),
+		"text":        k.Text,
+		"mod":         modToDict(k.Mod),
+		"baseCode":    string(k.BaseCode),
+		"shiftedCode": string(k.ShiftedCode),
+		"isRepeat":    k.IsRepeat,
 	}
 }
 
-func (m model) View() string {
-	view := m.view.(func(Any) Any)
-	result := view(m.data)
-	return result.(string)
+func modToDict(m tea.KeyMod) Dict {
+	return Dict{
+		"shift":      m&tea.ModShift != 0,
+		"alt":        m&tea.ModAlt != 0,
+		"ctrl":       m&tea.ModCtrl != 0,
+		"meta":       m&tea.ModMeta != 0,
+		"hyper":      m&tea.ModHyper != 0,
+		"super":      m&tea.ModSuper != 0,
+		"capsLock":   m&tea.ModCapsLock != 0,
+		"numLock":    m&tea.ModNumLock != 0,
+		"scrollLock": m&tea.ModScrollLock != 0,
+	}
 }
+
+func mouseToDict(mo tea.Mouse, action string) Dict {
+	return Dict{
+		"x":      mo.X,
+		"y":      mo.Y,
+		"button": mouseButtonCtor(mo.Button),
+		"action": Dict{action: true},
+		"mod":    modToDict(mo.Mod),
+	}
+}
+
+func mouseButtonCtor(b tea.MouseButton) Dict {
+	name := "MouseNone"
+	switch b {
+	case tea.MouseLeft:
+		name = "MouseLeft"
+	case tea.MouseMiddle:
+		name = "MouseMiddle"
+	case tea.MouseRight:
+		name = "MouseRight"
+	case tea.MouseBackward:
+		name = "MouseBackward"
+	case tea.MouseForward:
+		name = "MouseForward"
+	case tea.MouseWheelUp:
+		name = "MouseWheelUp"
+	case tea.MouseWheelDown:
+		name = "MouseWheelDown"
+	case tea.MouseWheelLeft:
+		name = "MouseWheelLeft"
+	case tea.MouseWheelRight:
+		name = "MouseWheelRight"
+	}
+	return Dict{name: true}
+}
+
+func colorHex(c color.Color) string {
+	if c == nil {
+		return ""
+	}
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
+}
+
 func init() {
 	exports := Foreign("Bubbletea")
 
-	exports["setWindowTitleImpl"] = func(title_ Any) Any {
-		title := title_.(string)
-		tea.SetWindowTitle(title)
-		return nil
-	}
+	exports["newProgramImpl"] = func(args_ Any) Any {
+		args := args_.(Dict)
+		initTuple := args["init"].(Dict)
+		initialModel := initTuple["value0"]
+		initialCmd := initTuple["value1"]
 
-	exports["noCommand"] = nil
+		opts := args["options"].(Dict)
 
-	exports["newProgramImpl"] = func(modelData_ Any, init_ Any, update_ Any, view_ Any) Any {
-		initialModel := model{
-			data:   modelData_,
-			init:   init_,
-			update: update_,
-			view:   view_,
+		m := teaModel{
+			data:    initialModel,
+			initCmd: initialCmd,
+			update:  args["update"],
+			view:    args["view"],
 		}
-		// Enable catching Ctrl+C and other interrupt signals
-		return tea.NewProgram(initialModel, tea.WithAltScreen())
-	}
 
-	exports["batch"] = func(cmds_ Any) Any {
-		cmds := cmds_.([]Any)
-		teaCmds := make([]tea.Cmd, 0)
-		for _, cmd := range cmds {
-			if cmd == nil {
-				continue
-			}
-			switch cmd := cmd.(type) {
-			case tea.Cmd:
-				teaCmds = append(teaCmds, func() tea.Msg {
-					if cmd == nil {
-						return nil
-					}
-					return cmd()
-				})
-			case func() tea.Msg:
-				teaCmds = append(teaCmds, func() tea.Msg {
-					return cmd()
-				})
-			case func() Any:
-				teaCmds = append(teaCmds, func() tea.Msg {
-					result_ := cmd()
-					if result_ == nil {
-						return nil
-					}
-					return result_.(tea.Msg)
-				})
-			default:
-				err := fmt.Sprintf("Unknown cmd type %T\n", cmd)
-				panic(err)
-			}
+		programOpts := []tea.ProgramOption{}
+		if opts["withoutSignalHandler"].(bool) {
+			programOpts = append(programOpts, tea.WithoutSignalHandler())
 		}
-		return func() Any { return tea.Batch(teaCmds...)() }
+		if opts["withoutCatchPanics"].(bool) {
+			programOpts = append(programOpts, tea.WithoutCatchPanics())
+		}
+		if opts["withoutRenderer"].(bool) {
+			programOpts = append(programOpts, tea.WithoutRenderer())
+		}
+		if fps, ok := opts["fps"].(int); ok && fps > 0 {
+			programOpts = append(programOpts, tea.WithFPS(fps))
+		}
+
+		return tea.NewProgram(m, programOpts...)
 	}
 
 	exports["runProgramImpl"] = func(program_ Any) Any {
 		program := program_.(*tea.Program)
 		_, err := program.Run()
 		if err != nil {
-			// Return Just error
-			return Dict{
-				"Just": true,
-				"value0": err.Error(),
-			}
+			return Dict{"Left": true, "value0": err.Error()}
 		}
-		// Return Nothing
-		return Dict{
-			"Nothing": true,
-		}
+		return Dict{"Right": true, "value0": nil}
 	}
 
-	exports["quit"] = func() Any { return tea.Quit() }
-	exports["clearScreen"] = func() Any { return tea.ClearScreen() }
-
-	exports["convertMessage"] = func(_converters Any) Any {
-		converters := _converters.(Dict)
-		return func(msg_ Any) Any {
-			if msg_ == nil {
-				return nil
-			}
-			msg := msg_.(tea.Msg)
-			switch msg := msg.(type) {
-			case tea.WindowSizeMsg:
-				toWindowSizeMessage := converters["toWindowSizeMessage"].(func(Any, Any) Any)
-				return toWindowSizeMessage(msg.Width, msg.Height)
-			case tea.KeyMsg:
-				toKeyMessage := converters["toKeyMessage"].(func(Any) Any)
-				// Check for Ctrl+C specifically
-				if msg.Type == tea.KeyCtrlC {
-					return toKeyMessage("ctrl+c")
-				}
-				// For other keys, use the string representation
-				return toKeyMessage(msg.String())
-			case userMsg:
-				log.Println("Msg:", msg)
-				return msg.Msg
-			case Any:
-				toUnknownMessage := converters["toUnknownMessage"].(func(Any) Any)
-				return toUnknownMessage(msg)
-			}
-			panic("Unknown message type")
-			return msg
-		}
-	}
-
-	exports["convertMessageV"] = exports["convertMessage"]
-
-	exports["userMessageToTeaMessage"] = func(msg Any) Any {
-		return userMsg{Msg: msg}
-	}
-
-	exports["loggingToFileImpl"] = func(effect_ Any) Any {
-		f, err := tea.LogToFile("debug.log", "debug")
-		if err != nil {
-			fmt.Println("Error creating log file:", err)
-			os.Exit(1)
-		}
-		// Empty the file
-		if err := os.Truncate("debug.log", 0); err != nil {
-			fmt.Println("Error truncating log file:", err)
-			os.Exit(1)
-		}
-		log.Println("\n\n\n\n\n")
-		log.Println("====================")
-		defer f.Close()
-		effect := effect_.(func() Any)
-		effect()
+	exports["sendImpl"] = func(program_, msg_ Any) Any {
+		program := program_.(*tea.Program)
+		program.Send(userMsg{Msg: msg_})
 		return nil
 	}
 
-	exports["spy"] = func(msg_ Any) Any {
-		return func(v Any) Any {
-			msg := msg_.(string)
-			log.Printf("spy %s %s %T \n", msg, v, v)
-			return v
+	exports["none"] = tea.Cmd(nil)
+
+	exports["batchImpl"] = func(cmds_ Any) Any {
+		cmds := cmds_.([]Any)
+		teaCmds := make([]tea.Cmd, 0, len(cmds))
+		for _, c := range cmds {
+			if c == nil {
+				continue
+			}
+			teaCmds = append(teaCmds, c.(tea.Cmd))
 		}
+		return tea.Batch(teaCmds...)
+	}
+
+	exports["sequenceImpl"] = func(cmds_ Any) Any {
+		cmds := cmds_.([]Any)
+		teaCmds := make([]tea.Cmd, 0, len(cmds))
+		for _, c := range cmds {
+			if c == nil {
+				continue
+			}
+			teaCmds = append(teaCmds, c.(tea.Cmd))
+		}
+		return tea.Sequence(teaCmds...)
+	}
+
+	exports["pureCmdImpl"] = func(msg_ Any) Any {
+		msg := msg_
+		return tea.Cmd(func() tea.Msg { return userMsg{Msg: msg} })
+	}
+
+	exports["mapCmdImpl"] = func(f_, cmd_ Any) Any {
+		if cmd_ == nil {
+			return tea.Cmd(nil)
+		}
+		f := f_.(func(Any) Any)
+		inner := cmd_.(tea.Cmd)
+		return tea.Cmd(func() tea.Msg {
+			r := inner()
+			if r == nil {
+				return nil
+			}
+			if u, ok := r.(userMsg); ok {
+				return userMsg{Msg: f(u.Msg)}
+			}
+			return r
+		})
+	}
+
+	exports["applyCmdImpl"] = func(cmdF_, cmdA_ Any) Any {
+		if cmdF_ == nil || cmdA_ == nil {
+			return tea.Cmd(nil)
+		}
+		cmdF := cmdF_.(tea.Cmd)
+		cmdA := cmdA_.(tea.Cmd)
+		return tea.Cmd(func() tea.Msg {
+			mf := cmdF()
+			if mf == nil {
+				return nil
+			}
+			uf, ok := mf.(userMsg)
+			if !ok {
+				return mf
+			}
+			f := uf.Msg.(func(Any) Any)
+			ma := cmdA()
+			if ma == nil {
+				return nil
+			}
+			ua, ok := ma.(userMsg)
+			if !ok {
+				return ma
+			}
+			return userMsg{Msg: f(ua.Msg)}
+		})
+	}
+
+	exports["quit"] = tea.Cmd(tea.Quit)
+	exports["interrupt"] = tea.Cmd(tea.Interrupt)
+	exports["suspend"] = tea.Cmd(tea.Suspend)
+	exports["clearScreen"] = tea.Cmd(tea.ClearScreen)
+	exports["requestWindowSize"] = tea.Cmd(tea.RequestWindowSize)
+	exports["requestCursorPosition"] = tea.Cmd(tea.RequestCursorPosition)
+	exports["readClipboard"] = tea.Cmd(tea.ReadClipboard)
+	exports["readPrimaryClipboard"] = tea.Cmd(tea.ReadPrimaryClipboard)
+
+	exports["setClipboardImpl"] = func(s_ Any) Any {
+		return tea.SetClipboard(s_.(string))
+	}
+	exports["setPrimaryClipboardImpl"] = func(s_ Any) Any {
+		return tea.SetPrimaryClipboard(s_.(string))
+	}
+
+	exports["execEffectImpl"] = func(eff_ Any) Any {
+		eff := eff_.(func() Any)
+		return tea.Cmd(func() tea.Msg {
+			return userMsg{Msg: eff()}
+		})
+	}
+
+	exports["tickImpl"] = func(ms_, eff_ Any) Any {
+		ms := ms_.(float64)
+		eff := eff_.(func() Any)
+		dur := time.Duration(ms) * time.Millisecond
+		return tea.Tick(dur, func(_ time.Time) tea.Msg {
+			return userMsg{Msg: eff()}
+		})
+	}
+
+	exports["everyImpl"] = func(ms_, eff_ Any) Any {
+		ms := ms_.(float64)
+		eff := eff_.(func() Any)
+		dur := time.Duration(ms) * time.Millisecond
+		return tea.Every(dur, func(_ time.Time) tea.Msg {
+			return userMsg{Msg: eff()}
+		})
+	}
+
+	exports["keyEnter"] = "\r"
+	exports["keyTab"] = "\t"
+	exports["keyBackspace"] = "\x7f"
+	exports["keyEsc"] = "\x1b"
+	exports["keySpace"] = " "
+	exports["keyDelete"] = string(rune(tea.KeyDelete))
+	exports["keyUp"] = string(rune(tea.KeyUp))
+	exports["keyDown"] = string(rune(tea.KeyDown))
+	exports["keyLeft"] = string(rune(tea.KeyLeft))
+	exports["keyRight"] = string(rune(tea.KeyRight))
+	exports["keyHome"] = string(rune(tea.KeyHome))
+	exports["keyEnd"] = string(rune(tea.KeyEnd))
+	exports["keyPgUp"] = string(rune(tea.KeyPgUp))
+	exports["keyPgDown"] = string(rune(tea.KeyPgDown))
+	exports["keyInsert"] = string(rune(tea.KeyInsert))
+
+	exports["keyFImpl"] = func(n_ Any) Any {
+		fKeys := []rune{
+			tea.KeyF1, tea.KeyF2, tea.KeyF3, tea.KeyF4, tea.KeyF5, tea.KeyF6,
+			tea.KeyF7, tea.KeyF8, tea.KeyF9, tea.KeyF10, tea.KeyF11, tea.KeyF12,
+		}
+		n := n_.(int)
+		if n < 1 || n > len(fKeys) {
+			return ""
+		}
+		return string(fKeys[n-1])
 	}
 }

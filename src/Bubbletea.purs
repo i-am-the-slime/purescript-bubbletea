@@ -5,6 +5,11 @@ module Bubbletea
   , Update
   , View
   , Step
+  , ViewSpec
+  , defaultView
+  , Cursor
+  , CursorShape(..)
+  , MouseMode(..)
   , SystemMsg(..)
   , KeyMsg
   , Rune(..)
@@ -25,32 +30,21 @@ module Bubbletea
   , interrupt
   , suspend
   , clearScreen
-  , clearScrollArea
-  , enterAltScreen
-  , exitAltScreen
-  , showCursor
-  , hideCursor
-  , enableMouseCellMotion
-  , enableMouseAllMotion
-  , disableMouse
-  , enableBracketedPaste
-  , disableBracketedPaste
-  , enableReportFocus
-  , disableReportFocus
-  , setWindowTitle
-  , windowSize
-  , printLine
   , execEffect
   , tick
   , every
-  -- Named key constants (bubbletea v2 KeyCode values)
+  , requestWindowSize
+  , requestCursorPosition
+  , setClipboard
+  , readClipboard
+  , setPrimaryClipboard
+  , readPrimaryClipboard
   , keyEnter
   , keyTab
-  , keyShiftTab
   , keyBackspace
-  , keyDelete
   , keyEsc
   , keySpace
+  , keyDelete
   , keyUp
   , keyDown
   , keyLeft
@@ -67,6 +61,7 @@ import Prelude
 
 import Data.Either (Either)
 import Data.Function.Uncurried (Fn1, Fn2, runFn1, runFn2)
+import Data.Maybe (Maybe(..))
 import Data.Time.Duration (Milliseconds)
 import Data.Tuple.Nested (type (/\))
 import Effect (Effect)
@@ -90,11 +85,54 @@ instance Applicative Cmd where
   pure = runFn1 pureCmdImpl
 
 type Init model msg = model /\ Cmd msg
-
 type Step model msg = model /\ Cmd msg
 type Update model msg = model -> Either SystemMsg msg -> Step model msg
+type View model = model -> ViewSpec
 
-type View model = model -> String
+-- | Mirrors bubbletea v2 `tea.View`. The content + per-frame display state.
+-- | Everything except `content` defaults sensibly via `defaultView`.
+type ViewSpec =
+  { content :: String
+  , altScreen :: Boolean
+  , windowTitle :: Maybe String
+  , cursor :: Maybe Cursor
+  , backgroundColor :: Maybe String
+  , foregroundColor :: Maybe String
+  , mouseMode :: MouseMode
+  , reportFocus :: Boolean
+  , disableBracketedPaste :: Boolean
+  , disableKeyEnhancements :: Boolean
+  , keyReleases :: Boolean
+  , uniformKeyLayout :: Boolean
+  }
+
+defaultView :: String -> ViewSpec
+defaultView content =
+  { content
+  , altScreen: false
+  , windowTitle: Nothing
+  , cursor: Nothing
+  , backgroundColor: Nothing
+  , foregroundColor: Nothing
+  , mouseMode: MouseModeNone
+  , reportFocus: false
+  , disableBracketedPaste: false
+  , disableKeyEnhancements: false
+  , keyReleases: false
+  , uniformKeyLayout: false
+  }
+
+type Cursor =
+  { x :: Int
+  , y :: Int
+  , shape :: CursorShape
+  , blink :: Boolean
+  , color :: Maybe String
+  }
+
+data CursorShape = CursorBlock | CursorUnderline | CursorBar
+
+data MouseMode = MouseModeNone | MouseModeCellMotion | MouseModeAllMotion
 
 data SystemMsg
   = KeyPress KeyMsg
@@ -109,17 +147,12 @@ data SystemMsg
   | ForegroundColor String
   | InterruptReceived
 
--- | A single Unicode codepoint. Newtype over String for cheap FFI.
 newtype Rune = Rune String
 
 derive newtype instance Eq Rune
 derive newtype instance Ord Rune
 derive newtype instance Show Rune
 
--- | Mirrors bubbletea v2 `Key`. `code` is the canonical key (Enter, 'a', etc.);
--- | `text` is the printable input it produced (often equal to code for letters,
--- | empty for control keys); `baseCode`/`shiftedCode` reveal physical-layout
--- | info on terminals that report it. `isRepeat` is true for held-key repeats.
 type KeyMsg =
   { code :: Rune
   , text :: String
@@ -169,27 +202,21 @@ data MouseButton
   | MouseWheelRight
   | MouseNone
 
+-- | Program-wide options. Per-frame display config (altScreen, mouse, colors)
+-- | lives on `ViewSpec` instead.
 type ProgramOptions =
-  { altScreen :: Boolean
-  , mouseCellMotion :: Boolean
-  , mouseAllMotion :: Boolean
-  , bracketedPaste :: Boolean
-  , reportFocus :: Boolean
+  { fps :: Int
   , withoutSignalHandler :: Boolean
   , withoutCatchPanics :: Boolean
-  , fps :: Int
+  , withoutRenderer :: Boolean
   }
 
 defaultOptions :: ProgramOptions
 defaultOptions =
-  { altScreen: false
-  , mouseCellMotion: false
-  , mouseAllMotion: false
-  , bracketedPaste: true
-  , reportFocus: false
+  { fps: 60
   , withoutSignalHandler: false
   , withoutCatchPanics: false
-  , fps: 60
+  , withoutRenderer: false
   }
 
 type NewProgramArgs model msg =
@@ -231,30 +258,20 @@ foreign import quit :: forall msg. Cmd msg
 foreign import interrupt :: forall msg. Cmd msg
 foreign import suspend :: forall msg. Cmd msg
 foreign import clearScreen :: forall msg. Cmd msg
-foreign import clearScrollArea :: forall msg. Cmd msg
-foreign import enterAltScreen :: forall msg. Cmd msg
-foreign import exitAltScreen :: forall msg. Cmd msg
-foreign import showCursor :: forall msg. Cmd msg
-foreign import hideCursor :: forall msg. Cmd msg
-foreign import enableMouseCellMotion :: forall msg. Cmd msg
-foreign import enableMouseAllMotion :: forall msg. Cmd msg
-foreign import disableMouse :: forall msg. Cmd msg
-foreign import enableBracketedPaste :: forall msg. Cmd msg
-foreign import disableBracketedPaste :: forall msg. Cmd msg
-foreign import enableReportFocus :: forall msg. Cmd msg
-foreign import disableReportFocus :: forall msg. Cmd msg
+foreign import requestWindowSize :: forall msg. Cmd msg
+foreign import requestCursorPosition :: forall msg. Cmd msg
+foreign import readClipboard :: forall msg. Cmd msg
+foreign import readPrimaryClipboard :: forall msg. Cmd msg
 
-foreign import setWindowTitleImpl :: forall msg. Fn1 String (Cmd msg)
+foreign import setClipboardImpl :: forall msg. Fn1 String (Cmd msg)
 
-setWindowTitle :: forall msg. String -> Cmd msg
-setWindowTitle = runFn1 setWindowTitleImpl
+setClipboard :: forall msg. String -> Cmd msg
+setClipboard = runFn1 setClipboardImpl
 
-foreign import windowSize :: forall msg. Cmd msg
+foreign import setPrimaryClipboardImpl :: forall msg. Fn1 String (Cmd msg)
 
-foreign import printLineImpl :: forall msg. Fn1 String (Cmd msg)
-
-printLine :: forall msg. String -> Cmd msg
-printLine = runFn1 printLineImpl
+setPrimaryClipboard :: forall msg. String -> Cmd msg
+setPrimaryClipboard = runFn1 setPrimaryClipboardImpl
 
 foreign import execEffectImpl :: forall msg. Fn1 (Effect msg) (Cmd msg)
 
@@ -271,17 +288,12 @@ foreign import everyImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
 every :: forall msg. Milliseconds -> Effect msg -> Cmd msg
 every = runFn2 everyImpl
 
---------------------------------------------------------------------------------
--- Named key constants. Mirror `tea.KeyXxx` rune values from bubbletea v2.
---------------------------------------------------------------------------------
-
 foreign import keyEnter :: Rune
 foreign import keyTab :: Rune
-foreign import keyShiftTab :: Rune
 foreign import keyBackspace :: Rune
-foreign import keyDelete :: Rune
 foreign import keyEsc :: Rune
 foreign import keySpace :: Rune
+foreign import keyDelete :: Rune
 foreign import keyUp :: Rune
 foreign import keyDown :: Rune
 foreign import keyLeft :: Rune

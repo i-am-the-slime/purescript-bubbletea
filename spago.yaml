@@ -1,0 +1,21 @@
+package:
+  name: bubbletea
+  dependencies:
+    - effect
+    - prelude
+    - maybe
+    - arrays
+    - functions
+    - either
+    - tuples
+    - datetime
+    - newtype
+  build:
+    strict: true
+    pedantic_packages: true
+
+workspace:
+  package_set:
+    registry: 49.0.0
+  backend:
+    cmd: echo "uses psgo backend"
