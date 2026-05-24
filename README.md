@@ -1,142 +1,112 @@
 # purescript-bubbletea
 
-A powerful TUI (Terminal User Interface) framework for PureScript-native, built on top of Charm Bracelet's Bubbletea.
+PureScript bindings to [Charm's Bubbletea v2](https://github.com/charmbracelet/bubbletea), compiled to Go via the [psgo backend](https://github.com/i-am-the-slime/purescript-go). Build Elm-architecture TUIs that run natively.
 
-Build rich, interactive terminal applications with the Elm architecture pattern: Model-Update-View.
+Companion repos:
+- [purescript-lipgloss](../purescript-lipgloss) — styles, layouts, borders
+- [purescript-bubbles](../purescript-bubbles) — reusable components (TextInput, Viewport, Table, FilePicker, Textarea, Progress, Paginator, Stopwatch, Timer, Help, List, Spinner)
 
-## Installation
+## Architecture
 
-```dhall
--- spago.dhall
-{ name = "my-bubbletea-app"
-, dependencies = [ "bubbletea" ]
-, packages = ./packages.dhall
-, sources = [ "src/**/*.purs" ]
-, backend = "psgo"
-}
+```
+model -> (Either SystemMsg msg) -> model /\ Cmd msg
 ```
 
-## Quick Start
+- `SystemMsg` is built-in input: `KeyPress`, `MouseEvent`, `Resize`, `Paste`, etc.
+- `msg` is your own message ADT.
+- `Cmd msg` is an async side-effect that eventually emits a `msg`.
+- The view is a pure `model -> ViewSpec`.
+
+## Quick start
 
 ```purescript
 module Main where
 
 import Prelude
 import Bubbletea as Tea
+import Bubbletea.Key as Key
+import Data.Either (Either(..))
+import Data.Tuple.Nested (type (/\), (/\))
 import Effect (Effect)
-import Effect.Console (log)
-import Data.Maybe (Maybe(..))
 
-type Model = { counter :: Int }
+type Model = { count :: Int }
 
--- | Check if a message should quit the program
-foreign import isQuitKey :: Tea.Message -> Boolean
+data Msg = Tick
 
-init :: Model -> Maybe (Tea.Command Tea.Message)
-init _ = Nothing
+update :: Model -> Either Tea.SystemMsg Msg -> Model /\ Tea.Cmd Msg
+update model = case _ of
+  Right Tick -> model { count = model.count + 1 } /\ Tea.none
+  Left (Tea.KeyPress key)
+    | Key.matches quit key -> model /\ Tea.quit
+    | Key.matches up key   -> model { count = model.count + 1 } /\ Tea.none
+  _ -> model /\ Tea.none
+  where
+  quit = Key.binding { runes: [ Tea.keyEsc ], texts: [ "ctrl+c", "q" ] }
+  up   = Key.binding { runes: [ Tea.keyUp ],  texts: [ "k" ] }
 
-update :: Model -> Tea.Message -> Tea.UpdateResult Model
-update model msg = 
-  if isQuitKey msg
-  then 
-    { model: model, cmd: Just Tea.quit }
-  else
-    let newModel = model { counter = model.counter + 1 }
-    in { model: newModel, cmd: Nothing }
-
-view :: Model -> String
-view model = 
-  "Counter: " <> show model.counter <> "\n" <>
-  "Press any key to increment, 'q' to quit"
+view :: Model -> Tea.ViewSpec
+view model = Tea.defaultView ("Count: " <> show model.count <> "\n(k to bump, q to quit)\n")
 
 main :: Effect Unit
 main = do
-  let initialModel = { counter: 0 }
-  program <- Tea.newProgram initialModel init update view
-  result <- Tea.runProgram program
-  case result of
-    Nothing -> log "Program exited successfully"
-    Just err -> log $ "Program failed with error: " <> err
+  program <- Tea.newProgram
+    { init: { count: 0 } /\ Tea.none
+    , update
+    , view
+    , options: Tea.defaultOptions
+    }
+  _ <- Tea.runProgram program
+  pure unit
 ```
 
-## Features
+See `examples/counter/` for the runnable version.
 
-- **Elm Architecture**: Predictable state management with Model-Update-View pattern
-- **Rich Messaging**: Handle keyboard input, window resize events, and custom messages
-- **Command System**: Perform side effects and async operations with commands
-- **Cross-platform**: Works on all platforms supported by Go
-- **Type-safe**: Fully typed PureScript interface with Go performance
+## Building an example
 
-## API
+Each example carries its own `spago.yaml` plus a Go module that links the PS-generated code with the FFI loader:
 
-### Core Functions
+```bash
+cd examples/counter
+spago build                                          # PureScript -> Go via psgo
+go get project.localhost/purescript-native/output    # one-time
+go build -o counter project.localhost/purescript-native/output/Main
+./counter
+```
 
-- `newProgram :: forall model. model -> (model -> Maybe (Command Message)) -> (model -> Message -> UpdateResult model) -> (model -> String) -> Effect Program` - Create a new TUI program
-- `runProgram :: Program -> Effect (Maybe String)` - Run the program (blocks until exit)
-- `setWindowTitle :: String -> Effect Unit` - Set terminal window title
+Example directory layout (mirrored across `purescript-bubbles/examples/*`):
 
-### Commands  
+```
+examples/counter/
+├── spago.yaml              # PS package + psgo backend
+├── src/Main.purs
+├── go.mod                  # top-level Go module (replaces wired to local FFI repos)
+├── output/                 # psgo output (PS modules as Go packages)
+│   └── go.mod
+└── purescript-native/
+    ├── ffi_loader.go       # blank-imports every PS dep's FFI package
+    └── go.mod
+```
 
-- `quit :: Command Message` - Exit the program
-- `clearScreen :: Command Message` - Clear the terminal screen
-- `batchCommands :: Array (Command Message) -> Command Message` - Batch multiple commands
-- `noCommand :: Maybe (Command Message)` - No-op command
+## Integrating bubbles components
 
-### Message Handling
+The `Bubbles.*` modules each expose `handleSystem :: SystemMsg -> Component -> Component /\ Cmd Msg`. Forward any `SystemMsg` you don't intercept yourself:
 
-Programs receive various message types:
-- **Keyboard events** - Key presses and combinations
-- **Window events** - Terminal resize, focus changes  
-- **Custom messages** - User-defined application messages
+```purescript
+update model = case _ of
+  Right (TextInputMsg im) -> do
+    let new /\ cmd = TextInput.update im model.input
+    model { input = new } /\ map TextInputMsg cmd
+  Left sys -> case sys of
+    Tea.KeyPress key | Key.matches quit key -> model /\ Tea.quit
+    _ -> do
+      let new /\ cmd = TextInput.handleSystem sys model.input
+      model { input = new } /\ map TextInputMsg cmd
+```
 
-### Debugging
+The component's `Msg` is opaque — wrap it in your own variant (`TextInputMsg TextInput.Msg`) and `map MyMsg` over any `Cmd` it returns. Cmds emitted from `init` (like `TextInput.blink`) must also be mapped through your wrapper.
 
-- `enableFileLogging :: Effect Unit -> Effect Unit` - Enable debug logging to file
-- `debug :: forall a. String -> a -> a` - Debug utility for tracing values
+## Status
 
-## Architecture
+Bubbletea v2 (v2.0.0-beta.5), lipgloss v2 (v2.0.0-beta.1), bubbles v2 (v2.0.0-beta.1).
 
-Bubbletea follows the Elm architecture:
-
-1. **Model** - Your application state
-2. **Init** - Initialize the model and return initial commands  
-3. **Update** - Handle messages and update the model
-4. **View** - Render the current model as a string
-
-The runtime handles the event loop, calling your update function when messages arrive and re-rendering when the model changes.
-
-## Cross-Platform Support
-
-This library works on all platforms supported by Go:
-- macOS
-- Linux  
-- Windows
-- BSD variants
-
-## Quick Start
-
-1. **Add to your purescript-native project:**
-   ```dhall
-   -- spago.dhall
-   { name = "my-bubbletea-app"
-   , dependencies = [ "bubbletea" ]
-   , packages = ./packages.dhall
-   , sources = [ "src/**/*.purs" ]
-   , backend = "psgo"
-   }
-   ```
-
-2. **See `examples/basic/Main.purs` for a complete working example**
-
-3. **For a working demo, check out the [midigo project](https://github.com/i-am-the-slime/midigo) which includes bubbletea**
-
-## Requirements
-
-- PureScript with purescript-native backend
-- Go 1.24.3+
-
-## Part of Charm Bracelet Ecosystem
-
-Works great with:
-- [purescript-lipgloss](https://github.com/i-am-the-slime/purescript-lipgloss) - Styling and layout
-- [purescript-bubbles](https://github.com/i-am-the-slime/purescript-bubbles) - UI components
+This is pre-release. The API will break.
