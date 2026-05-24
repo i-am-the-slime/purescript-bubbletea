@@ -19,6 +19,7 @@ module Bubbletea
   , MouseAction(..)
   , MouseButton(..)
   , ProgramOptions
+  , NewProgramArgs
   , defaultOptions
   , newProgram
   , runProgram
@@ -35,6 +36,9 @@ module Bubbletea
   , execAff
   , tick
   , every
+  , println
+  , printf
+  , execProcess
   , requestWindowSize
   , requestCursorPosition
   , setClipboard
@@ -62,7 +66,7 @@ module Bubbletea
 import Prelude
 
 import Data.Either (Either)
-import Data.Function.Uncurried (Fn1, Fn2, runFn1, runFn2)
+import Data.Function.Uncurried (Fn1, Fn2, Fn3, runFn1, runFn2, runFn3)
 import Data.Maybe (Maybe(..))
 import Data.Time.Duration (Milliseconds)
 import Data.Tuple.Nested (type (/\))
@@ -312,6 +316,34 @@ foreign import everyImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
 
 every :: forall msg. Milliseconds -> Effect msg -> Cmd msg
 every = runFn2 everyImpl
+
+foreign import printlnImpl :: forall msg. Fn1 String (Cmd msg)
+
+-- | Print a line above the alt-screen viewport (scrolled history). Useful for
+-- | logging without breaking the live view.
+println :: forall msg. String -> Cmd msg
+println = runFn1 printlnImpl
+
+foreign import printfImpl :: forall msg. Fn2 String (Array String) (Cmd msg)
+
+-- | `printf template args` — Go-style format string interpolated with the
+-- | given string arguments, then printed above the viewport.
+printf :: forall msg. String -> Array String -> Cmd msg
+printf = runFn2 printfImpl
+
+foreign import execProcessImpl
+  :: forall msg
+   . Fn3 String (Array String) (Maybe String -> Effect msg) (Cmd msg)
+
+-- | Suspend Bubble Tea, shell out to the given command (e.g. `$EDITOR`),
+-- | then resume. The callback receives `Nothing` on success or `Just err` on
+-- | failure, and the resulting `msg` is dispatched once the child exits.
+execProcess
+  :: forall msg
+   . { command :: String, args :: Array String }
+  -> (Maybe String -> Effect msg)
+  -> Cmd msg
+execProcess { command, args } k = runFn3 execProcessImpl command args k
 
 foreign import keyEnter :: Rune
 foreign import keyTab :: Rune

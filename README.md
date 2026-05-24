@@ -6,7 +6,34 @@ Companion repos:
 - [purescript-lipgloss](../purescript-lipgloss) — styles, layouts, borders
 - [purescript-bubbles](../purescript-bubbles) — reusable components (TextInput, Viewport, Table, FilePicker, Textarea, Progress, Paginator, Stopwatch, Timer, Help, List, Spinner)
 
-## Architecture
+## Two ways to write a TUI
+
+### Hooks (recommended for new code)
+
+```purescript
+import Bubbletea.Hooks (Component, runComponent, useKey, useState)
+import Bubbletea.Key (Key(..))
+
+counter :: Component Tea.ViewSpec
+counter = do
+  count /\ setCount <- useState 0
+
+  useKey [ Enter, Esc, Char 'q' ] Tea.quit
+  useKey [ Up,   Char 'k' ]       (setCount (count + 1))
+  useKey [ Down, Char 'j' ]       (setCount (count - 1))
+  useKey [ Char 'r' ]             (setCount 0)
+
+  pure $ Tea.defaultView ("Counter: " <> show count <> "\n")
+
+main = runComponent counter
+```
+
+No explicit `Model`, `Msg`, or `update` function. State lives in slots indexed
+by call order (React-style: call hooks unconditionally and in the same order
+every render). The full surface is `useState`, `useKey`, `useCmd`, and
+`runComponent` / `runComponentWith`.
+
+### Raw TEA (when you need full control)
 
 ```
 model -> (Either SystemMsg msg) -> model /\ Cmd msg
@@ -59,7 +86,21 @@ main = do
   pure unit
 ```
 
-See `examples/counter/` for the runnable version.
+See `examples/counter/` for the raw-TEA version and `examples/hooks-counter/`
+for the hooks version of the same program.
+
+## Commands cheat-sheet
+
+| Cmd | Purpose |
+| --- | --- |
+| `Tea.quit` / `Tea.interrupt` / `Tea.suspend` | end / pause the program |
+| `Tea.clearScreen` | wipe scrollback |
+| `Tea.tick d eff` / `Tea.every d eff` | one-shot / repeating timers |
+| `Tea.execEffect eff` / `Tea.execAff aff` | run side-effects, emit a msg |
+| `Tea.println s` / `Tea.printf t args` | print above the alt-screen |
+| `Tea.execProcess { command, args } k` | shell out (`$EDITOR`, etc.); resume with `k` |
+| `Tea.setClipboard s` / `Tea.readClipboard` | clipboard I/O |
+| `Tea.requestWindowSize` / `Tea.requestCursorPosition` | terminal queries |
 
 ## Building an example
 

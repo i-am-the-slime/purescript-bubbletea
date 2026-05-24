@@ -3,6 +3,8 @@ package bubbletea
 import (
 	"fmt"
 	"image/color"
+	"os/exec"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +12,58 @@ import (
 	tea "github.com/charmbracelet/bubbletea/v2"
 	. "github.com/purescript-native/go-runtime"
 )
+
+// mappedCmd applies f to the eventual UserMsg payload of cmd. tea.Batch /
+// tea.Sequence pass through structurally: each inner cmd gets mapped
+// individually so the runtime can still expand them natively. Without this,
+// `map Wrap (component.Start)` silently drops the wrap on every tick because
+// the outer cmd returns a BatchMsg/sequenceMsg, not a UserMsg.
+func mappedCmd(inner tea.Cmd, f func(Any) Any) tea.Cmd {
+	if inner == nil {
+		return nil
+	}
+	return tea.Cmd(func() tea.Msg {
+		r := inner()
+		if r == nil {
+			return nil
+		}
+		if u, ok := r.(UserMsg); ok {
+			return UserMsg{Msg: f(u.Msg)}
+		}
+		if b, ok := r.(tea.BatchMsg); ok {
+			out := make(tea.BatchMsg, len(b))
+			for i, c := range b {
+				out[i] = mappedCmd(c, f)
+			}
+			return out
+		}
+		if cmds, ok := asSequenceMsg(r); ok {
+			out := make([]tea.Cmd, len(cmds))
+			for i, c := range cmds {
+				out[i] = mappedCmd(c, f)
+			}
+			return tea.Sequence(out...)()
+		}
+		return r
+	})
+}
+
+func asSequenceMsg(m tea.Msg) ([]tea.Cmd, bool) {
+	t := reflect.TypeOf(m)
+	if t == nil || t.Kind() != reflect.Slice || t.Name() != "sequenceMsg" {
+		return nil, false
+	}
+	rv := reflect.ValueOf(m)
+	out := make([]tea.Cmd, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		c, ok := rv.Index(i).Interface().(tea.Cmd)
+		if !ok {
+			return nil, false
+		}
+		out[i] = c
+	}
+	return out, true
+}
 
 // UserMsg wraps a PureScript-side user message so the runtime can
 // distinguish it from bubbletea's built-in system messages.
@@ -383,16 +437,7 @@ func init() {
 		if inner == nil {
 			return tea.Cmd(nil)
 		}
-		return tea.Cmd(func() tea.Msg {
-			r := inner()
-			if r == nil {
-				return nil
-			}
-			if u, ok := r.(UserMsg); ok {
-				return UserMsg{Msg: f(u.Msg)}
-			}
-			return r
-		})
+		return mappedCmd(inner, f)
 	}
 
 	exports["applyCmdImpl"] = func(cmdF_, cmdA_ Any) Any {
@@ -487,6 +532,41 @@ func init() {
 		dur := time.Duration(ms) * time.Millisecond
 		return tea.Every(dur, func(_ time.Time) tea.Msg {
 			return UserMsg{Msg: eff()}
+		})
+	}
+
+	exports["printlnImpl"] = func(s_ Any) Any {
+		return tea.Println(s_.(string))
+	}
+
+	exports["printfImpl"] = func(tmpl_, args_ Any) Any {
+		tmpl := tmpl_.(string)
+		argsArr := args_.([]Any)
+		args := make([]any, len(argsArr))
+		for i, a := range argsArr {
+			args[i] = a
+		}
+		return tea.Printf(tmpl, args...)
+	}
+
+	exports["execProcessImpl"] = func(cmd_, args_, k_ Any) Any {
+		cmdStr := cmd_.(string)
+		argsArr := args_.([]Any)
+		argv := make([]string, len(argsArr))
+		for i, a := range argsArr {
+			argv[i] = a.(string)
+		}
+		k := k_.(func(Any) Any)
+		c := exec.Command(cmdStr, argv...)
+		return tea.ExecProcess(c, func(err error) tea.Msg {
+			var arg Any
+			if err == nil {
+				arg = Dict{"Nothing": true}
+			} else {
+				arg = Dict{"Just": true, "value0": err.Error()}
+			}
+			runEff := k(arg).(func() Any)
+			return UserMsg{Msg: runEff()}
 		})
 	}
 

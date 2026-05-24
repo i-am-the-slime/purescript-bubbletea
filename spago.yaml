@@ -11,6 +11,10 @@ package:
     - tuples
     - datetime
     - newtype
+    - strings
+    - enums
+    - transformers
+    - foldable-traversable
   build:
     strict: true
     pedantic_packages: true

@@ -4,3 +4,5 @@ examples/*/output/
 examples/*/counter
 examples/*/spinner
 examples/*/basic
+examples/*/hooks-counter
+examples/hooks-counter/output/
