@@ -356,6 +356,9 @@ func init() {
 		}
 		f := f_.(func(Any) Any)
 		inner := cmd_.(tea.Cmd)
+		if inner == nil {
+			return tea.Cmd(nil)
+		}
 		return tea.Cmd(func() tea.Msg {
 			r := inner()
 			if r == nil {
@@ -374,6 +377,9 @@ func init() {
 		}
 		cmdF := cmdF_.(tea.Cmd)
 		cmdA := cmdA_.(tea.Cmd)
+		if cmdF == nil || cmdA == nil {
+			return tea.Cmd(nil)
+		}
 		return tea.Cmd(func() tea.Msg {
 			mf := cmdF()
 			if mf == nil {
