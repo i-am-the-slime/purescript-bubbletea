@@ -1,89 +1,235 @@
-module Bubbletea where
+module Bubbletea
+  ( Program
+  , Cmd
+  , Init
+  , Update
+  , View
+  , Step
+  , SystemMsg(..)
+  , KeyMsg
+  , Key(..)
+  , Mods
+  , MouseEvent
+  , MouseAction(..)
+  , MouseButton(..)
+  , ProgramOptions
+  , defaultOptions
+  , newProgram
+  , runProgram
+  , send
+  , none
+  , batch
+  , sequence
+  , pureMsg
+  , quit
+  , interrupt
+  , suspend
+  , clearScreen
+  , clearScrollArea
+  , enterAltScreen
+  , exitAltScreen
+  , showCursor
+  , hideCursor
+  , enableMouseCellMotion
+  , enableMouseAllMotion
+  , disableMouse
+  , enableBracketedPaste
+  , disableBracketedPaste
+  , enableReportFocus
+  , disableReportFocus
+  , setWindowTitle
+  , windowSize
+  , printLine
+  , execEffect
+  , tick
+  , every
+  ) where
 
 import Prelude
 
-import Data.Function.Uncurried (Fn1, Fn2, Fn3, Fn4, runFn1, runFn2, runFn3, runFn4)
-import Data.Maybe (Maybe(..))
+import Data.Either (Either)
+import Data.Function.Uncurried (Fn1, Fn2, runFn1, runFn2)
+import Data.Time.Duration (Milliseconds)
+import Data.Tuple.Nested (type (/\))
 import Effect (Effect)
-import Effect.Uncurried (EffectFn1, EffectFn2, EffectFn3, EffectFn4, runEffectFn1, runEffectFn2, runEffectFn3, runEffectFn4)
+import Effect.Uncurried (EffectFn1, EffectFn2, runEffectFn1, runEffectFn2)
 
--- | Core Bubbletea types
-foreign import data Program :: Type
-foreign import data Command :: Type -> Type
-foreign import data Message :: Type
+foreign import data Program :: Type -> Type
 
--- | Model update result containing new model and command
-type UpdateResult model = { model :: model, cmd :: Maybe (Command Message) }
+foreign import data Cmd :: Type -> Type
 
--- | Message converters for handling different Bubbletea message types
-type MessageConverters = 
-  { toWindowSizeMessage :: Int -> Int -> Message
-  , toKeyMessage :: String -> Message
-  , toUnknownMessage :: Message -> Message
+foreign import mapCmdImpl :: forall a b. Fn2 (a -> b) (Cmd a) (Cmd b)
+
+instance Functor Cmd where
+  map = runFn2 mapCmdImpl
+
+type Init model msg = model /\ Cmd msg
+
+type Step model msg = { model :: model, cmd :: Cmd msg }
+type Update model msg = model -> Either SystemMsg msg -> Step model msg
+
+type View model = model -> String
+
+data SystemMsg
+  = KeyPress KeyMsg
+  | KeyRelease KeyMsg
+  | Resize { width :: Int, height :: Int }
+  | Mouse MouseEvent
+  | Focus
+  | Blur
+  | Paste String
+  | CursorPosition { row :: Int, col :: Int }
+  | BackgroundColor String
+  | ForegroundColor String
+  | InterruptReceived
+
+type KeyMsg = { key :: Key, mods :: Mods, runes :: String, paste :: Boolean }
+
+data Key
+  = KeyChar Char
+  | KeyEnter
+  | KeyEsc
+  | KeyTab
+  | KeyShiftTab
+  | KeyBackspace
+  | KeyDelete
+  | KeyUp
+  | KeyDown
+  | KeyLeft
+  | KeyRight
+  | KeyHome
+  | KeyEnd
+  | KeyPgUp
+  | KeyPgDown
+  | KeySpace
+  | KeyF Int
+  | KeyOther String
+
+type Mods = { ctrl :: Boolean, alt :: Boolean, shift :: Boolean, meta :: Boolean }
+
+type MouseEvent =
+  { x :: Int
+  , y :: Int
+  , button :: MouseButton
+  , action :: MouseAction
+  , mods :: Mods
   }
 
--- | Create a new Bubbletea program
-foreign import newProgramImpl :: forall model. EffectFn4 model (model -> Maybe (Command Message)) (model -> Message -> UpdateResult model) (model -> String) Program
+data MouseAction = MousePress | MouseRelease | MouseMotion | MouseWheel
 
-newProgram :: forall model. 
-  model ->
-  (model -> Maybe (Command Message)) ->
-  (model -> Message -> UpdateResult model) ->
-  (model -> String) ->
-  Effect Program
-newProgram model init update view = runEffectFn4 newProgramImpl model init update view
+data MouseButton
+  = MouseLeft
+  | MouseMiddle
+  | MouseRight
+  | MouseWheelUp
+  | MouseWheelDown
+  | MouseWheelLeft
+  | MouseWheelRight
+  | MouseNone
 
--- | Run a Bubbletea program
-foreign import runProgramImpl :: EffectFn1 Program (Maybe String)
+type ProgramOptions =
+  { altScreen :: Boolean
+  , mouseCellMotion :: Boolean
+  , mouseAllMotion :: Boolean
+  , bracketedPaste :: Boolean
+  , reportFocus :: Boolean
+  , withoutSignalHandler :: Boolean
+  , withoutCatchPanics :: Boolean
+  , fps :: Int
+  }
 
-runProgram :: Program -> Effect (Maybe String)
+defaultOptions :: ProgramOptions
+defaultOptions =
+  { altScreen: false
+  , mouseCellMotion: false
+  , mouseAllMotion: false
+  , bracketedPaste: true
+  , reportFocus: false
+  , withoutSignalHandler: false
+  , withoutCatchPanics: false
+  , fps: 60
+  }
+
+type NewProgramArgs model msg =
+  { init :: Init model msg
+  , update :: Update model msg
+  , view :: View model
+  , options :: ProgramOptions
+  }
+
+foreign import newProgramImpl
+  :: forall model msg. EffectFn1 (NewProgramArgs model msg) (Program msg)
+
+newProgram :: forall model msg. NewProgramArgs model msg -> Effect (Program msg)
+newProgram = runEffectFn1 newProgramImpl
+
+foreign import runProgramImpl :: forall msg. EffectFn1 (Program msg) (Either String Unit)
+
+runProgram :: forall msg. Program msg -> Effect (Either String Unit)
 runProgram = runEffectFn1 runProgramImpl
 
--- | Set window title
-foreign import setWindowTitleImpl :: EffectFn1 String Unit
+foreign import sendImpl :: forall msg. EffectFn2 (Program msg) msg Unit
 
-setWindowTitle :: String -> Effect Unit
-setWindowTitle = runEffectFn1 setWindowTitleImpl
+send :: forall msg. Program msg -> msg -> Effect Unit
+send = runEffectFn2 sendImpl
 
--- | No-op command
-foreign import noCommand :: Maybe (Command Message)
+foreign import none :: forall msg. Cmd msg
 
--- | Batch multiple commands
-foreign import batch :: Fn1 (Array (Command Message)) (Command Message)
+foreign import batchImpl :: forall msg. Fn1 (Array (Cmd msg)) (Cmd msg)
 
-batchCommands :: Array (Command Message) -> Command Message
-batchCommands = runFn1 batch
+batch :: forall msg. Array (Cmd msg) -> Cmd msg
+batch = runFn1 batchImpl
 
--- | Quit the program
-foreign import quit :: Command Message
+foreign import sequenceImpl :: forall msg. Fn1 (Array (Cmd msg)) (Cmd msg)
 
--- | Clear the screen
-foreign import clearScreen :: Command Message
+sequence :: forall msg. Array (Cmd msg) -> Cmd msg
+sequence = runFn1 sequenceImpl
 
--- | Convert Bubbletea messages to PureScript messages
-foreign import convertMessage :: Fn1 MessageConverters (Message -> Maybe Message)
+foreign import pureMsgImpl :: forall msg. Fn1 msg (Cmd msg)
 
-convertMessage' :: MessageConverters -> Message -> Maybe Message
-convertMessage' = runFn1 convertMessage
+pureMsg :: forall msg. msg -> Cmd msg
+pureMsg = runFn1 pureMsgImpl
 
--- | Convert variant of convertMessage
-foreign import convertMessageV :: Fn1 MessageConverters (Message -> Maybe Message)
+foreign import quit :: forall msg. Cmd msg
+foreign import interrupt :: forall msg. Cmd msg
+foreign import suspend :: forall msg. Cmd msg
+foreign import clearScreen :: forall msg. Cmd msg
+foreign import clearScrollArea :: forall msg. Cmd msg
+foreign import enterAltScreen :: forall msg. Cmd msg
+foreign import exitAltScreen :: forall msg. Cmd msg
+foreign import showCursor :: forall msg. Cmd msg
+foreign import hideCursor :: forall msg. Cmd msg
+foreign import enableMouseCellMotion :: forall msg. Cmd msg
+foreign import enableMouseAllMotion :: forall msg. Cmd msg
+foreign import disableMouse :: forall msg. Cmd msg
+foreign import enableBracketedPaste :: forall msg. Cmd msg
+foreign import disableBracketedPaste :: forall msg. Cmd msg
+foreign import enableReportFocus :: forall msg. Cmd msg
+foreign import disableReportFocus :: forall msg. Cmd msg
 
--- | Convert user message to tea message
-foreign import userMessageToTeaMessage :: Fn1 Message Message
+foreign import setWindowTitleImpl :: forall msg. Fn1 String (Cmd msg)
 
-userToTeaMessage :: Message -> Message
-userToTeaMessage = runFn1 userMessageToTeaMessage
+setWindowTitle :: forall msg. String -> Cmd msg
+setWindowTitle = runFn1 setWindowTitleImpl
 
--- | Enable logging to file (for debugging)
-foreign import loggingToFileImpl :: EffectFn1 (Effect Unit) Unit
+foreign import windowSize :: forall msg. Cmd msg
 
-enableFileLogging :: Effect Unit -> Effect Unit
-enableFileLogging = runEffectFn1 loggingToFileImpl
+foreign import printLineImpl :: forall msg. Fn1 String (Cmd msg)
 
--- | Debug spy function
-foreign import spy :: Fn1 String (forall a. a -> a)
+printLine :: forall msg. String -> Cmd msg
+printLine = runFn1 printLineImpl
 
-debug :: forall a. String -> a -> a
-debug msg = runFn1 (spy msg)
+foreign import execEffectImpl :: forall msg. Fn1 (Effect msg) (Cmd msg)
 
+execEffect :: forall msg. Effect msg -> Cmd msg
+execEffect = runFn1 execEffectImpl
+
+foreign import tickImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
+
+tick :: forall msg. Milliseconds -> Effect msg -> Cmd msg
+tick = runFn2 tickImpl
+
+foreign import everyImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
+
+every :: forall msg. Milliseconds -> Effect msg -> Cmd msg
+every = runFn2 everyImpl
