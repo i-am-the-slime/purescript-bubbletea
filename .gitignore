@@ -6,3 +6,5 @@ examples/*/spinner
 examples/*/basic
 examples/*/hooks-counter
 examples/hooks-counter/output/
+examples/*/crush-mockup
+examples/crush-mockup/output/

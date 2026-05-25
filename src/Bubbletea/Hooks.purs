@@ -5,6 +5,7 @@ module Bubbletea.Hooks
   , useState
   , useKey
   , useCmd
+  , useResize
   , runComponent
   , runComponentWith
   ) where
@@ -46,10 +47,11 @@ type Ctx =
   , index :: Int
   , bindings :: Array { binding :: Binding, cmd :: Cmd HookMsg }
   , initCmds :: Array (Cmd HookMsg)
+  , resizeHandlers :: Array ({ width :: Int, height :: Int } -> Cmd HookMsg)
   }
 
 emptyCtx :: Ctx
-emptyCtx = { slots: [], index: 0, bindings: [], initCmds: [] }
+emptyCtx = { slots: [], index: 0, bindings: [], initCmds: [], resizeHandlers: [] }
 
 -- | A component is a deterministic computation that produces a `ViewSpec`
 -- | from the current slot vector.
@@ -85,6 +87,13 @@ useKey ks cmd = Component do
 useCmd :: Cmd HookMsg -> Component Unit
 useCmd cmd = Component do
   modify_ \c -> c { initCmds = snoc c.initCmds cmd }
+
+-- | Subscribe to terminal resize events. The handler runs every time the
+-- | terminal changes size and the Cmd it returns is dispatched to the loop —
+-- | typically `setSize newSize` from a `useState` cell.
+useResize :: ({ width :: Int, height :: Int } -> Cmd HookMsg) -> Component Unit
+useResize handler = Component do
+  modify_ \c -> c { resizeHandlers = snoc c.resizeHandlers handler }
 
 -- | Run a hook-based component with default program options.
 runComponent :: Component ViewSpec -> Effect Unit
@@ -131,6 +140,7 @@ buildArgs options component = do
     KeyPress key -> case findMap (matchBinding key) ctx.bindings of
       Just cmd -> cmd
       Nothing -> Tea.none
+    Resize size -> Tea.batch (map (\h -> h size) ctx.resizeHandlers)
     _ -> Tea.none
 
   matchBinding key kb
