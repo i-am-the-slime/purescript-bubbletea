@@ -6,15 +6,15 @@ import Bubbletea (defaultView)
 import Bubbletea as Tea
 import Bubbletea.Hooks (Component, runComponentWith, useKey, useResize, useState)
 import Bubbletea.Key (Key(..))
+import Data.Maybe (Maybe(..))
 import Data.Tuple.Nested ((/\))
 import Effect (Effect)
 import Effect.Unsafe (unsafePerformEffect)
+import Lipgloss (Color, Style)
 import Lipgloss as L
 import Lipgloss.Charmtone as C
 
--- | lipgloss styles are immutable values; constructing one needs no real
--- | effect. Build a single empty style once and reuse it.
-style :: L.Style
+style :: Style
 style = unsafePerformEffect L.newStyle
 
 main :: Effect Unit
@@ -30,10 +30,32 @@ app = do
   useKey [ Char 'm' ]                (setModal (not modal))
   useKey [ Enter ]                   (setModal false)
 
-  pure $ (defaultView (render size modal)) { altScreen = true }
+  pure $ (defaultView (render size modal))
+    { altScreen = true
+    , backgroundColor = Just "#201F26" -- Pepper, so alt-screen baseline is dark
+    , foregroundColor = Just "#DFDBDD" -- Ash
+    }
 
 --------------------------------------------------------------------------------
--- Render
+-- Render helpers — every span sets BOTH fg and bg so a light terminal theme
+-- cannot bleed through.
+--------------------------------------------------------------------------------
+
+span :: Color -> Color -> String -> String
+span fgC bgC = L.render (L.foreground fgC (L.background bgC style))
+
+bold :: Color -> Color -> String -> String
+bold fgC bgC = L.render (L.foreground fgC (L.background bgC (L.bold true style)))
+
+-- Background colors used in this mockup.
+bgChrome :: Color
+bgChrome = C.bbq   -- header / sidebar / status bar
+
+bgPane :: Color
+bgPane = C.pepper  -- main chat area
+
+--------------------------------------------------------------------------------
+-- Top-level layout
 --------------------------------------------------------------------------------
 
 render :: { width :: Int, height :: Int } -> Boolean -> String
@@ -49,14 +71,17 @@ mainView size = L.joinVertical L.left [ header size, body size, statusBar size ]
 --------------------------------------------------------------------------------
 
 header :: { width :: Int, height :: Int } -> String
-header size = headerStyle (logo <> diag <> dir <> pad <> hint)
+header size = L.render
+  (L.width size.width (L.background bgChrome style))
+  (logo <> diag <> dir <> pad <> hint)
   where
-  headerStyle = L.render (L.width size.width (L.background C.pepper style))
-  logo  = L.render (L.foreground C.charple (L.bold true style)) " CRUSH "
-  diag  = L.render (L.foreground C.charcoal style) "╱╱╱╱╱"
-  dir   = L.render (L.foreground C.smoke (L.paddingLeft 2 style)) "~/Developer/markgraf"
-  pad   = L.render (L.width (max 0 (size.width - 60)) style) ""
-  hint  = L.render (L.foreground C.oyster style) "m modals · q quit "
+  logo = bold C.charple   bgChrome " CRUSH "
+  diag = span C.charcoal  bgChrome "╱╱╱╱╱"
+  dir  = span C.smoke     bgChrome "  ~/Developer/markgraf"
+  hint = span C.oyster    bgChrome "m modals · q quit "
+  pad  = L.render (L.width (max 0 (size.width - widthBefore - widthAfter)) (L.background bgChrome style)) ""
+  widthBefore = 7 + 5 + 22
+  widthAfter  = 19
 
 --------------------------------------------------------------------------------
 -- Body = sidebar + chat
@@ -71,62 +96,55 @@ sidebarWidth :: Int
 sidebarWidth = 32
 
 sidebar :: Int -> String
-sidebar h = panel
+sidebar h = L.render
+  ( L.width sidebarWidth
+      $ L.height h
+      $ L.background bgChrome
+      $ L.foreground C.smoke
+      $ L.paddingTop 1
+      $ L.paddingLeft 2
+      $ L.paddingRight 1
+      $ L.borderForeground C.charcoal
+      $ L.borderBackground bgChrome
+      $ L.borderStyle L.normalBorder
+      $ L.border L.normalBorder { top: false, right: true, bottom: false, left: false }
+      $ style
+  )
+  ( L.joinVertical L.left
+      [ bold C.ash    bgChrome "Refactor sidebar layout"
+      , span C.squid  bgChrome "2 hours ago"
+      , blank
+      , bold C.oyster bgChrome "Model"
+      , modelLine
+      , blank
+      , bold C.oyster bgChrome "LSPs"
+      , statusRow C.julep    "●" "gopls"
+      , statusRow C.julep    "●" "typescript"
+      , statusRow C.mustard  "●" "purescript"
+      , blank
+      , bold C.oyster bgChrome "MCPs"
+      , statusRow C.julep    "●" "linear"
+      , statusRow C.sriracha "●" "github"
+      , blank
+      , bold C.oyster bgChrome "Skills"
+      , statusRow C.julep    "●" "markgraf"
+      , statusRow C.julep    "●" "elk-port"
+      , span C.oyster bgChrome "  …and 4 more"
+      ]
+  )
   where
-  panel = L.render
-    ( L.width sidebarWidth
-        $ L.height h
-        $ L.background C.bbq
-        $ L.paddingTop 1
-        $ L.paddingLeft 2
-        $ L.borderForeground C.charcoal
-        $ L.borderStyle L.normalBorder
-        $ L.border L.normalBorder { top: false, right: true, bottom: false, left: false }
-        $ style
-    )
-    inner
-  inner = L.joinVertical L.left
-    [ sessionTitle "Refactor sidebar layout"
-    , dim "2 hours ago"
-    , ""
-    , label "Model"
-    , modelLine
-    , ""
-    , label "LSPs"
-    , statusRow C.julep    "●" "gopls"
-    , statusRow C.julep    "●" "typescript"
-    , statusRow C.mustard  "●" "purescript"
-    , ""
-    , label "MCPs"
-    , statusRow C.julep    "●" "linear"
-    , statusRow C.sriracha "●" "github"
-    , ""
-    , label "Skills"
-    , statusRow C.julep    "●" "markgraf"
-    , statusRow C.julep    "●" "elk-port"
-    , dim    "  …and 4 more"
-    ]
-
-sessionTitle :: String -> String
-sessionTitle = L.render (L.foreground C.ash (L.bold true style))
-
-dim :: String -> String
-dim = L.render (L.foreground C.squid style)
-
-label :: String -> String
-label = L.render (L.foreground C.oyster (L.bold true style))
+  blank = span bgChrome bgChrome " "
 
 modelLine :: String
 modelLine =
-  L.render (L.foreground C.bok style) "◇ "
-  <> L.render (L.foreground C.smoke style) "claude-opus-4-7  "
-  <> L.render (L.foreground C.oyster style) "(42K · 12%)"
+  span C.bok    bgChrome "◇ "
+  <> span C.smoke  bgChrome "claude-opus-4-7  "
+  <> span C.oyster bgChrome "(42K · 12%)"
 
-statusRow :: L.Color -> String -> String -> String
+statusRow :: Color -> String -> String -> String
 statusRow dot icon name =
-  L.render (L.foreground dot style) icon
-  <> " "
-  <> L.render (L.foreground C.smoke style) name
+  span dot     bgChrome icon
+  <> span C.smoke bgChrome (" " <> name)
 
 --------------------------------------------------------------------------------
 -- Chat / main pane
@@ -136,48 +154,47 @@ chat :: Int -> Int -> String
 chat w h = L.render
   ( L.width w
       $ L.height h
-      $ L.background C.pepper
+      $ L.background bgPane
+      $ L.foreground C.ash
       $ L.paddingTop 1
       $ L.paddingLeft 2
       $ L.paddingRight 2
       $ style
   )
-  inner
+  ( L.joinVertical L.left
+      [ userMsg "Recreate the crush look in PureScript with our hooks layer."
+      , blank
+      , assistantHeader
+      , blank
+      , span C.ash bgPane "I cloned charmbracelet/crush, lifted the full charmtone palette,"
+      , span C.ash bgPane "and wired it through a sidebar + main + modal layout."
+      , blank
+      , toolCall "Read"  "internal/ui/styles/themes.go"
+      , toolCall "Write" "src/Lipgloss/Charmtone.purs"
+      , toolCall "Write" "examples/crush-mockup/src/Main.purs"
+      , blank
+      , editorBox w
+      ]
+  )
   where
-  inner = L.joinVertical L.left
-    [ userMsg "Recreate the crush look in PureScript with our hooks layer."
-    , ""
-    , assistantHeader
-    , ""
-    , L.render (L.foreground C.ash style)
-        "I cloned charmbracelet/crush, lifted the full charmtone palette,"
-    , L.render (L.foreground C.ash style)
-        "and wired it through a sidebar + main + modal layout."
-    , ""
-    , toolCall "Read" "internal/ui/styles/themes.go"
-    , toolCall "Write" "src/Lipgloss/Charmtone.purs"
-    , toolCall "Write" "examples/crush-mockup/src/Main.purs"
-    , ""
-    , editorBox w
-    ]
+  blank = span bgPane bgPane " "
 
 userMsg :: String -> String
 userMsg s =
-  L.render (L.foreground C.charple (L.bold true style)) "▌ "
-  <> L.render (L.foreground C.ash style) s
+  bold C.charple bgPane "▌ "
+  <> span C.ash  bgPane s
 
 assistantHeader :: String
 assistantHeader =
-  L.render (L.foreground C.bok style) "◇ "
-  <> L.render (L.foreground C.smoke (L.bold true style)) "claude-opus-4-7 "
-  <> L.render (L.foreground C.oyster style) "· thought for 3s"
+  span C.bok    bgPane "◇ "
+  <> bold C.smoke  bgPane "claude-opus-4-7 "
+  <> span C.oyster bgPane "· thought for 3s"
 
 toolCall :: String -> String -> String
 toolCall verb arg =
-  L.render (L.foreground C.julep style) "✓ "
-  <> L.render (L.foreground C.malibu (L.bold true style)) verb
-  <> " "
-  <> L.render (L.foreground C.squid style) arg
+  span C.julep  bgPane "✓ "
+  <> bold C.malibu bgPane verb
+  <> span C.squid  bgPane (" " <> arg)
 
 editorBox :: Int -> String
 editorBox w = L.render
@@ -186,6 +203,7 @@ editorBox w = L.render
       $ L.foreground C.ash
       $ L.padding 0 1 0 1
       $ L.borderForeground C.charple
+      $ L.borderBackground bgPane
       $ L.borderStyle L.roundedBorder
       $ L.border L.roundedBorder { top: true, right: true, bottom: true, left: true }
       $ style
@@ -198,59 +216,59 @@ editorBox w = L.render
 
 statusBar :: { width :: Int, height :: Int } -> String
 statusBar size = L.render
-  (L.width size.width (L.background C.bbq style))
-  ( pill C.charple C.butter " READY "
-      <> seg C.smoke   "  main "
-      <> seg C.oyster  "· clean  "
-      <> seg C.julep   "● connected  "
-      <> rightPad
-      <> seg C.oyster  "↑/↓ scroll · enter send · m models · q quit "
+  (L.width size.width (L.background bgChrome style))
+  ( bold C.butter  C.charple " READY "
+      <> span C.smoke  bgChrome "  main "
+      <> span C.oyster bgChrome "· clean  "
+      <> span C.julep  bgChrome "● connected  "
+      <> padCell
+      <> span C.oyster bgChrome "↑/↓ scroll · enter send · m models · q quit "
   )
   where
-  pill bg fg s = L.render (L.background bg (L.foreground fg (L.bold true style))) s
-  seg fg s = L.render (L.foreground fg style) s
-  rightPad = L.render (L.width (max 0 (size.width - 90)) style) ""
+  padCell = L.render (L.width (max 0 (size.width - 90)) (L.background bgChrome style)) ""
 
 --------------------------------------------------------------------------------
 -- Fullscreen "Models" modal
 --------------------------------------------------------------------------------
 
 modalView :: { width :: Int, height :: Int } -> String
-modalView size = L.place size.width size.height L.center L.center inner
+modalView size = L.render
+  (L.width size.width (L.height size.height (L.background bgPane style)))
+  (L.place size.width size.height L.center L.center card)
   where
-  inner = L.render
+  card = L.render
     ( L.width 60
         $ L.background C.bbq
         $ L.foreground C.ash
         $ L.padding 1 3 1 3
         $ L.borderForeground C.dolly
+        $ L.borderBackground bgPane
         $ L.borderStyle L.roundedBorder
         $ L.border L.roundedBorder { top: true, right: true, bottom: true, left: true }
         $ style
     )
     ( L.joinVertical L.left
-        [ L.render (L.foreground C.dolly (L.bold true style)) "Models"
-        , L.render (L.foreground C.charcoal style) "──────────"
-        , ""
+        [ bold C.dolly    C.bbq "Models"
+        , span C.charcoal C.bbq "──────────────────────────────────────────────────────"
+        , blank
         , modelRow true  "claude-opus-4-7"    "anthropic · 200K"
         , modelRow false "claude-sonnet-4-6"  "anthropic · 200K"
         , modelRow false "gpt-5"              "openai    · 256K"
         , modelRow false "gemini-3-pro"       "google    · 1M  "
         , modelRow false "grok-4-fast"        "xai       ·  64K"
-        , ""
-        , L.render (L.foreground C.oyster style) "  enter close · esc quit"
+        , blank
+        , span C.oyster C.bbq "  enter close · esc quit"
         ]
     )
+  blank = span C.bbq C.bbq " "
 
 modelRow :: Boolean -> String -> String -> String
 modelRow selected name provider
   | selected =
-      L.render (L.foreground C.bok style) "◆ "
-        <> L.render (L.foreground C.butter (L.bold true style)) name
-        <> "  "
-        <> L.render (L.foreground C.smoke style) provider
+      span C.bok    C.bbq "◆ "
+        <> bold C.butter C.bbq name
+        <> span C.smoke  C.bbq ("  " <> provider)
   | otherwise =
-      L.render (L.foreground C.oyster style) "◇ "
-        <> L.render (L.foreground C.smoke style) name
-        <> "  "
-        <> L.render (L.foreground C.oyster style) provider
+      span C.oyster C.bbq "◇ "
+        <> span C.smoke  C.bbq name
+        <> span C.oyster C.bbq ("  " <> provider)
