@@ -15,6 +15,7 @@ package:
     - enums
     - transformers
     - foldable-traversable
+    - lipgloss
   build:
     strict: true
     pedantic_packages: true
@@ -22,5 +23,8 @@ package:
 workspace:
   package_set:
     registry: 49.0.0
+  extra_packages:
+    lipgloss:
+      path: ../purescript-lipgloss
   backend:
     cmd: echo "uses psgo backend"

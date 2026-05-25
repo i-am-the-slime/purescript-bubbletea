@@ -204,7 +204,7 @@ editorBox w = L.render
       $ L.borderForeground C.charple
       $ L.borderBackground bgPane
       $ L.borderStyle L.roundedBorder
-      $ L.border L.roundedBorder { top: true, right: true, bottom: true, left: true }
+      $ L.borderAll L.roundedBorder
       $ style
   )
   ("::: ask anything (m for models)")
@@ -243,7 +243,7 @@ modalView size = L.render
         $ L.borderForeground C.dolly
         $ L.borderBackground bgPane
         $ L.borderStyle L.roundedBorder
-        $ L.border L.roundedBorder { top: true, right: true, bottom: true, left: true }
+        $ L.borderAll L.roundedBorder
         $ style
     )
     ( L.joinVertical L.left

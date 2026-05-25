@@ -13,6 +13,7 @@
             "enums",
             "foldable-traversable",
             "functions",
+            "lipgloss",
             "maybe",
             "newtype",
             "prelude",
@@ -507,7 +508,11 @@
         "zipperarray": "2.0.0"
       }
     },
-    "extra_packages": {}
+    "extra_packages": {
+      "lipgloss": {
+        "path": "../purescript-lipgloss"
+      }
+    }
   },
   "packages": {
     "aff": {
@@ -786,6 +791,16 @@
         "control",
         "foldable-traversable",
         "invariant",
+        "prelude"
+      ]
+    },
+    "lipgloss": {
+      "type": "local",
+      "path": "../purescript-lipgloss",
+      "dependencies": [
+        "effect",
+        "functions",
+        "newtype",
         "prelude"
       ]
     },
