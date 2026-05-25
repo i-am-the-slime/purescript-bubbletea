@@ -1,64 +1,93 @@
 -- | A resolved palette for a Bubbletea app. View code reads colors by
--- | semantic role (`primary`, `bgPanel`, `error`) instead of importing
--- | `Lipgloss.Charmtone` directly, so the whole app can be re-themed by
--- | swapping the value passed to `runWithTheme`.
+-- | semantic role (`primary`, `bgLeastVisible`, `error`) instead of
+-- | importing `Lipgloss.Charmtone` directly, so the whole app can be
+-- | re-themed by swapping the value passed to `runWithTheme`.
+-- |
+-- | Field names and structure mirror crush's `quickStyleOpts` faithfully
+-- | so ports between the two read the same.
 module Bubbletea.Theme
   ( Theme
   , charmtonePantera
-  , charmtoneObsidiana
+  , hypercrushObsidiana
   ) where
 
 import Lipgloss (Color)
 import Lipgloss.Charmtone as C
 
 type Theme =
-  { bgBase :: Color
-  , bgChrome :: Color
-  , bgPanel :: Color
-  , fgBase :: Color
-  , fgSubtle :: Color
-  , fgMostSubtle :: Color
-  , primary :: Color
+  { primary :: Color
+  , secondary :: Color
   , accent :: Color
   , keyword :: Color
-  , success :: Color
-  , warning :: Color
+
+  , fgBase :: Color
+  , fgMoreSubtle :: Color
+  , fgSubtle :: Color
+  , fgMostSubtle :: Color
+
+  , onPrimary :: Color
+
+  , bgBase :: Color
+  , bgLeastVisible :: Color
+  , bgLessVisible :: Color
+  , bgMostVisible :: Color
+
+  , separator :: Color
+
+  , destructive :: Color
   , error :: Color
+  , warningSubtle :: Color
+  , warning :: Color
+  , busy :: Color
+
   , info :: Color
+  , infoMoreSubtle :: Color
+  , infoMostSubtle :: Color
+
+  , success :: Color
+  , successMoreSubtle :: Color
+  , successMostSubtle :: Color
   }
 
--- | Crush's default dark theme.
+-- | The default theme from crush — Charmtone Pantera. Faithful port of
+-- | `CharmtonePantera()` in `crush/internal/ui/styles/themes.go`.
 charmtonePantera :: Theme
 charmtonePantera =
-  { bgBase: C.pepper
-  , bgChrome: C.bbq
-  , bgPanel: C.charcoal
+  { primary: C.charple
+  , secondary: C.dolly
+  , accent: C.bok
+  , keyword: C.blush
+
   , fgBase: C.ash
+  , fgMoreSubtle: C.squid
   , fgSubtle: C.smoke
   , fgMostSubtle: C.oyster
-  , primary: C.charple
-  , accent: C.malibu
-  , keyword: C.bok
-  , success: C.julep
-  , warning: C.mustard
+
+  , onPrimary: C.butter
+
+  , bgBase: C.pepper
+  , bgLeastVisible: C.bbq
+  , bgLessVisible: C.charcoal
+  , bgMostVisible: C.iron
+
+  , separator: C.charcoal
+
+  , destructive: C.coral
   , error: C.sriracha
+  , warningSubtle: C.zest
+  , warning: C.mustard
+  , busy: C.citron
+
   , info: C.malibu
+  , infoMoreSubtle: C.sardine
+  , infoMostSubtle: C.damson
+
+  , success: C.julep
+  , successMoreSubtle: C.bok
+  , successMostSubtle: C.guac
   }
 
--- | A deeper, higher-contrast dark variant.
-charmtoneObsidiana :: Theme
-charmtoneObsidiana =
-  { bgBase: C.charcoal
-  , bgChrome: C.pepper
-  , bgPanel: C.bbq
-  , fgBase: C.butter
-  , fgSubtle: C.ash
-  , fgMostSubtle: C.smoke
-  , primary: C.malibu
-  , accent: C.charple
-  , keyword: C.bok
-  , success: C.julep
-  , warning: C.mustard
-  , error: C.coral
-  , info: C.malibu
-  }
+-- | Hypercrush Obsidiana — same palette as Pantera with `keyword` left
+-- | unset (defaults to the secondary tone).
+hypercrushObsidiana :: Theme
+hypercrushObsidiana = charmtonePantera { keyword = C.dolly }

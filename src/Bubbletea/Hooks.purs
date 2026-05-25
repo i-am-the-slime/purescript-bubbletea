@@ -10,6 +10,11 @@ module Bubbletea.Hooks
   , useEffectOnce
   , useResize
   , useTheme
+  , usePrevious
+  , useTick
+  , useFocusRing
+  , useAsync
+  , RemoteData(..)
   , ChildHandle
   , runComponent
   , runComponentWith
@@ -29,7 +34,9 @@ import Data.Array (findMap, mapWithIndex, snoc, (!!))
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.Tuple.Nested (type (/\), (/\))
+import Data.Time.Duration (Milliseconds)
 import Effect (Effect)
+import Effect.Aff (Aff)
 import Effect.Unsafe (unsafePerformEffect)
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -193,6 +200,61 @@ useResize handler = Component do
 -- | via `runWithTheme`.
 useTheme :: Component Theme
 useTheme = Component (_.theme <$> get)
+
+-- | The value from the previous render. `Nothing` on the first render.
+-- | Use for change-detection without mirroring state into a second cell.
+usePrevious :: forall a. a -> Component (Maybe a)
+usePrevious current = Component do
+  ctx <- get
+  let i = ctx.index
+  let prev = (fromAny :: AnyVal -> a) <$> (ctx.slots !! i)
+  let slots' = case ctx.slots !! i of
+        Just _ -> mapWithIndex (\j x -> if j == i then toAny current else x) ctx.slots
+        Nothing -> snoc ctx.slots (toAny current)
+  modify_ _ { slots = slots', index = i + 1 }
+  pure prev
+
+-- | Dispatch a Cmd on a periodic interval. Fires until the program exits.
+useTick :: Milliseconds -> Cmd HookMsg -> Component Unit
+useTick interval cmd = useCmd (Tea.every interval (pure (UserHook cmd)))
+
+-- | A rotating focus index across `count` slots. Wrap-around on next/prev.
+useFocusRing
+  :: Int
+  -> Component
+       { focused :: Int
+       , next :: Cmd HookMsg
+       , prev :: Cmd HookMsg
+       , set :: Int -> Cmd HookMsg
+       }
+useFocusRing count = do
+  focused /\ setFocused <- useState 0
+  pure
+    { focused
+    , next: setFocused (mod (focused + 1) count)
+    , prev: setFocused (mod (focused - 1 + count) count)
+    , set: setFocused
+    }
+
+-- | Result of an async load: starts `Loading`, settles to `Failure e` or
+-- | `Success a`. `NotAsked` is provided for stores that pre-init.
+data RemoteData e a
+  = NotAsked
+  | Loading
+  | Failure e
+  | Success a
+
+-- | Fire an `Aff` once on mount. The hook re-renders with `Loading`,
+-- | then with `Failure` or `Success` when the Aff settles.
+useAsync :: forall e a. Aff (Either e a) -> Component (RemoteData e a)
+useAsync aff = do
+  state /\ setState <- useState (Loading :: RemoteData e a)
+  useCmd $ Tea.execAff do
+    result <- aff
+    pure $ UserHook case result of
+      Left e -> setState (Failure e)
+      Right a -> setState (Success a)
+  pure state
 
 -- | Run a hook-based component with default program options.
 runComponent :: Component ViewSpec -> Effect Unit

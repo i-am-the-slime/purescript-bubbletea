@@ -583,6 +583,7 @@
         "enums",
         "foldable-traversable",
         "functions",
+        "lipgloss",
         "maybe",
         "newtype",
         "prelude",
@@ -820,9 +821,17 @@
       "type": "local",
       "path": "../../../purescript-lipgloss",
       "dependencies": [
+        "arrays",
+        "const",
         "effect",
+        "foldable-traversable",
         "functions",
-        "prelude"
+        "identity",
+        "newtype",
+        "prelude",
+        "strings",
+        "transformers",
+        "tuples"
       ]
     },
     "lists": {

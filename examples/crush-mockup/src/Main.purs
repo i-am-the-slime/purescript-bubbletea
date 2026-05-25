@@ -4,270 +4,302 @@ import Prelude
 
 import Bubbletea (defaultView)
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component, runComponentWith, useKey, useResize, useState)
+import Bubbletea.Hooks (Component, runComponentWith, useKey, useResize, useState, useTheme)
 import Bubbletea.Key (Key(..))
+import Bubbletea.Theme (Theme)
+import Data.Array as Array
 import Data.Maybe (Maybe(..))
+import Data.String (Pattern(..), split) as String
+import Data.String.Common (joinWith) as String
 import Data.Tuple.Nested ((/\))
 import Effect (Effect)
-import Lipgloss (Color, Style)
+import Lipgloss (Color, Columns(..), Horizontal(..), Over(..), Rows(..), Text(..), Under(..), Vertical(..), X(..), Y(..))
 import Lipgloss as L
 import Lipgloss.Charmtone as C
-
-style :: Style
-style = L.newStyle
+import Lipgloss.Painted (Painted, Painter, blankRow, padToWidth, paint, unpaint)
+import Lipgloss.Sx (Sx(..))
+import Lipgloss.Sx as Style
 
 main :: Effect Unit
 main = runComponentWith Tea.defaultOptions { withoutCatchPanics = true } app
 
 app :: Component Tea.ViewSpec
 app = do
+  theme <- useTheme
   size /\ setSize <- useState { width: 120, height: 30 }
   modal /\ setModal <- useState false
+  selected /\ setSelected <- useState 0
 
   useResize setSize
   useKey [ Char 'q', Esc ]           Tea.quit
   useKey [ Char 'm' ]                (setModal (not modal))
   useKey [ Enter ]                   (setModal false)
+  useKey [ Up,   Char 'k' ]          (setSelected (max 0 (selected - 1)))
+  useKey [ Down, Char 'j' ]          (setSelected (min (modelCount - 1) (selected + 1)))
 
-  pure $ (defaultView (render size modal))
+  pure $ (defaultView (render theme size modal selected))
     { altScreen = true
-    , backgroundColor = Just "#201F26" -- Pepper, so alt-screen baseline is dark
-    , foregroundColor = Just "#DFDBDD" -- Ash
+    , backgroundColor = Just "#201F26"
+    , foregroundColor = Just "#DFDBDD"
     }
-
---------------------------------------------------------------------------------
--- Render helpers — every span sets BOTH fg and bg so a light terminal theme
--- cannot bleed through.
---------------------------------------------------------------------------------
-
-span :: Color -> Color -> String -> String
-span fgC bgC = L.render (L.foreground fgC (L.background bgC style))
-
-bold :: Color -> Color -> String -> String
-bold fgC bgC = L.render (L.foreground fgC (L.background bgC (L.bold true style)))
-
--- Background colors used in this mockup.
-bgChrome :: Color
-bgChrome = C.bbq   -- header / sidebar / status bar
-
-bgPane :: Color
-bgPane = C.pepper  -- main chat area
 
 --------------------------------------------------------------------------------
 -- Top-level layout
 --------------------------------------------------------------------------------
 
-render :: { width :: Int, height :: Int } -> Boolean -> String
-render size modal
-  | modal = modalView size
-  | otherwise = mainView size
+render :: Theme -> { width :: Int, height :: Int } -> Boolean -> Int -> String
+render theme size modal selected
+  | modal =
+      let base = mainView theme size
+          c = card theme selected
+          cw = L.stringWidth c
+          ch = L.stringHeight c
+          x = max 0 ((size.width - cw) / 2)
+          y = max 0 ((size.height - ch) / 2)
+      in L.placeOverlay (X x) (Y y) (Over c) (Under base)
+  | otherwise = mainView theme size
 
-mainView :: { width :: Int, height :: Int } -> String
-mainView size = L.joinVertical L.left [ header size, body size, statusBar size ]
+mainView :: Theme -> { width :: Int, height :: Int } -> String
+mainView theme size = L.joinVertical (Horizontal L.left) $ Rows
+  [ header theme size
+  , body theme size
+  , statusBar theme size
+  ]
 
 --------------------------------------------------------------------------------
 -- Header
 --------------------------------------------------------------------------------
 
-header :: { width :: Int, height :: Int } -> String
-header size = L.render
-  (L.width size.width (L.background bgChrome style))
-  (logo <> diag <> dir <> pad <> hint)
+header :: Theme -> { width :: Int, height :: Int } -> String
+header theme size = Style.render s
+  $ Text
+  $ unpaint
+  $ chrome.bold theme.primary " CRUSH "
+      <> chrome.plain C.charcoal "╱╱╱╱╱"
+      <> chrome.plain theme.fgSubtle "  ~/Developer/markgraf"
+      <> blankRow theme.bgLeastVisible (max 0 (size.width - widthBefore - widthAfter))
+      <> chrome.dim theme.fgMostSubtle "m modals · q quit "
   where
-  logo = bold C.charple   bgChrome " CRUSH "
-  diag = span C.charcoal  bgChrome "╱╱╱╱╱"
-  dir  = span C.smoke     bgChrome "  ~/Developer/markgraf"
-  hint = span C.oyster    bgChrome "m modals · q quit "
-  pad  = L.render (L.width (max 0 (size.width - widthBefore - widthAfter)) (L.background bgChrome style)) ""
+  s = Style.do
+    Width size.width
+    Bg theme.bgLeastVisible
+  chrome = paint theme.bgLeastVisible
   widthBefore = 7 + 5 + 22
-  widthAfter  = 19
+  widthAfter = 19
 
 --------------------------------------------------------------------------------
 -- Body = sidebar + chat
 --------------------------------------------------------------------------------
 
-body :: { width :: Int, height :: Int } -> String
-body size = L.joinHorizontal L.top [ sidebar h, chat (size.width - sidebarWidth) h ]
+body :: Theme -> { width :: Int, height :: Int } -> String
+body theme size = L.joinHorizontal (Vertical L.top) $ Columns
+  [ sidebar theme h
+  , chat theme (size.width - sidebarWidth) h
+  ]
   where
   h = max 5 (size.height - 4)
 
 sidebarWidth :: Int
 sidebarWidth = 32
 
-sidebar :: Int -> String
-sidebar h = L.render
-  ( L.width sidebarWidth
-      $ L.height h
-      $ L.background bgChrome
-      $ L.foreground C.smoke
-      $ L.paddingTop 1
-      $ L.paddingLeft 2
-      $ L.paddingRight 1
-      $ L.borderForeground C.charcoal
-      $ L.borderBackground bgChrome
-      $ L.borderStyle L.normalBorder
-      $ L.border L.normalBorder { top: false, right: true, bottom: false, left: false }
-      $ style
-  )
-  ( L.joinVertical L.left
-      [ bold C.ash    bgChrome "Refactor sidebar layout"
-      , span C.squid  bgChrome "2 hours ago"
-      , blank
-      , bold C.oyster bgChrome "Model"
-      , modelLine
-      , blank
-      , bold C.oyster bgChrome "LSPs"
-      , statusRow C.julep    "●" "gopls"
-      , statusRow C.julep    "●" "typescript"
-      , statusRow C.mustard  "●" "purescript"
-      , blank
-      , bold C.oyster bgChrome "MCPs"
-      , statusRow C.julep    "●" "linear"
-      , statusRow C.sriracha "●" "github"
-      , blank
-      , bold C.oyster bgChrome "Skills"
-      , statusRow C.julep    "●" "markgraf"
-      , statusRow C.julep    "●" "elk-port"
-      , span C.oyster bgChrome "  …and 4 more"
-      ]
-  )
+sidebar :: Theme -> Int -> String
+sidebar theme h = Style.render s
+  $ Text
+  $ String.joinWith "\n" (rows <> Array.replicate fillerCount blank)
   where
-  blank = span bgChrome bgChrome " "
+  rows =
+      [ blank
+      , row $ chrome.bold theme.fgBase "Refactor sidebar layout"
+      , row $ chrome.plain C.squid "2 hours ago"
+      , blank
+      , row $ chrome.bold theme.fgMostSubtle "Model"
+      , row $ modelLine chrome theme
+      , blank
+      , row $ chrome.bold theme.fgMostSubtle "LSPs"
+      , row $ statusRow chrome theme.success "●" "gopls"
+      , row $ statusRow chrome theme.success "●" "typescript"
+      , row $ statusRow chrome theme.warning "●" "purescript"
+      , blank
+      , row $ chrome.bold theme.fgMostSubtle "MCPs"
+      , row $ statusRow chrome theme.success "●" "linear"
+      , row $ statusRow chrome theme.error   "●" "github"
+      , blank
+      , row $ chrome.bold theme.fgMostSubtle "Skills"
+      , row $ statusRow chrome theme.success "●" "markgraf"
+      , row $ statusRow chrome theme.success "●" "elk-port"
+      , row $ chrome.plain theme.fgMostSubtle "  …and 4 more"
+      ]
+  fillerCount = max 0 (h - Array.length rows)
+  s = Style.do
+    Border L.normalBorder Style.right
+    BorderFg C.charcoal
+    BorderBg theme.bgLeastVisible
+  contentW = sidebarWidth - 1 -- border takes one cell
+  row p = unpaint (gutter 2 <> padToWidth (contentW - 3) p <> gutter 1)
+  gutter n = blankRow theme.bgLeastVisible n
+  chrome = paint theme.bgLeastVisible
+  blank = unpaint (blankRow theme.bgLeastVisible contentW)
 
-modelLine :: String
-modelLine =
-  span C.bok    bgChrome "◇ "
-  <> span C.smoke  bgChrome "claude-opus-4-7  "
-  <> span C.oyster bgChrome "(42K · 12%)"
+modelLine :: Painter -> Theme -> Painted
+modelLine chrome theme =
+  chrome.plain theme.keyword "◇ "
+    <> chrome.plain theme.fgSubtle "claude-opus-4-7 "
+    <> chrome.plain theme.fgMostSubtle "42K·12%"
 
-statusRow :: Color -> String -> String -> String
-statusRow dot icon name =
-  span dot     bgChrome icon
-  <> span C.smoke bgChrome (" " <> name)
+statusRow :: Painter -> Color -> String -> String -> Painted
+statusRow chrome dot icon name =
+  chrome.plain dot icon
+    <> chrome.plain C.smoke (" " <> name)
 
 --------------------------------------------------------------------------------
 -- Chat / main pane
 --------------------------------------------------------------------------------
 
-chat :: Int -> Int -> String
-chat w h = L.render
-  ( L.width w
-      $ L.height h
-      $ L.background bgPane
-      $ L.foreground C.ash
-      $ L.paddingTop 1
-      $ L.paddingLeft 2
-      $ L.paddingRight 2
-      $ style
-  )
-  ( L.joinVertical L.left
-      [ userMsg "Recreate the crush look in PureScript with our hooks layer."
-      , blank
-      , assistantHeader
-      , blank
-      , span C.ash bgPane "I cloned charmbracelet/crush, lifted the full charmtone palette,"
-      , span C.ash bgPane "and wired it through a sidebar + main + modal layout."
-      , blank
-      , toolCall "Read"  "internal/ui/styles/themes.go"
-      , toolCall "Write" "src/Lipgloss/Charmtone.purs"
-      , toolCall "Write" "examples/crush-mockup/src/Main.purs"
-      , blank
-      , editorBox w
-      ]
-  )
+chat :: Theme -> Int -> Int -> String
+chat theme w h = Style.render s
+  $ Text
+  $ String.joinWith "\n"
+      (topRows <> Array.replicate fillerCount blank <> editorBoxRows theme w)
   where
-  blank = span bgPane bgPane " "
+  topRows =
+      [ blank
+      , row $ userMsg pane theme "Recreate the crush look in PureScript with our hooks layer."
+      , blank
+      , row $ assistantHeader pane theme
+      , blank
+      , row $ pane.plain theme.fgBase "I cloned charmbracelet/crush, lifted the full charmtone palette,"
+      , row $ pane.plain theme.fgBase "and wired it through a sidebar + main + modal layout."
+      , blank
+      , row $ toolCall pane theme "Read"  "internal/ui/styles/themes.go"
+      , row $ toolCall pane theme "Write" "src/Lipgloss/Charmtone.purs"
+      , row $ toolCall pane theme "Write" "examples/crush-mockup/src/Main.purs"
+      , blank
+      ]
+  editorRowsCount = 3
+  fillerCount = max 0 (h - Array.length topRows - editorRowsCount)
+  s = Style.do
+    Fg theme.fgBase
+  row p = unpaint (gutter 2 <> padToWidth (w - 4) p <> gutter 2)
+  gutter n = blankRow theme.bgBase n
+  pane = paint theme.bgBase
+  blank = unpaint (blankRow theme.bgBase w)
 
-userMsg :: String -> String
-userMsg s =
-  bold C.charple bgPane "▌ "
-  <> span C.ash  bgPane s
+editorBoxRows :: Theme -> Int -> Array String
+editorBoxRows theme w =
+  map padLine (String.split (String.Pattern "\n") (editorBox theme w))
+  where
+  padLine line = line <> unpaint (blankRow theme.bgBase (max 0 (w - L.stringWidth line)))
 
-assistantHeader :: String
-assistantHeader =
-  span C.bok    bgPane "◇ "
-  <> bold C.smoke  bgPane "claude-opus-4-7 "
-  <> span C.oyster bgPane "· thought for 3s"
+userMsg :: Painter -> Theme -> String -> Painted
+userMsg pane theme s =
+  pane.bold theme.primary "▌ "
+    <> pane.plain theme.fgBase s
 
-toolCall :: String -> String -> String
-toolCall verb arg =
-  span C.julep  bgPane "✓ "
-  <> bold C.malibu bgPane verb
-  <> span C.squid  bgPane (" " <> arg)
+assistantHeader :: Painter -> Theme -> Painted
+assistantHeader pane theme =
+  pane.plain theme.keyword "◇ "
+    <> pane.bold theme.fgSubtle "claude-opus-4-7 "
+    <> pane.plain theme.fgMostSubtle "· thought for 3s"
 
-editorBox :: Int -> String
-editorBox w = L.render
-  ( L.width (w - 6)
-      $ L.background C.bbq
-      $ L.foreground C.ash
-      $ L.padding 0 1 0 1
-      $ L.borderForeground C.charple
-      $ L.borderBackground bgPane
-      $ L.borderStyle L.roundedBorder
-      $ L.borderAll L.roundedBorder
-      $ style
-  )
-  ("::: ask anything (m for models)")
+toolCall :: Painter -> Theme -> String -> String -> Painted
+toolCall pane theme verb arg =
+  pane.plain theme.success "✓ "
+    <> pane.bold theme.accent verb
+    <> pane.plain C.squid (" " <> arg)
+
+editorBox :: Theme -> Int -> String
+editorBox theme w = Style.render s (Text "::: ask anything (m for models)")
+  where
+  s = Style.do
+    Width w
+    Bg theme.bgLeastVisible
+    Fg theme.fgBase
+    PadX 1
+    Border L.roundedBorder Style.all
+    BorderFg theme.primary
+    BorderBg theme.bgBase
 
 --------------------------------------------------------------------------------
 -- Status bar
 --------------------------------------------------------------------------------
 
-statusBar :: { width :: Int, height :: Int } -> String
-statusBar size = L.render
-  (L.width size.width (L.background bgChrome style))
-  ( bold C.butter  C.charple " READY "
-      <> span C.smoke  bgChrome "  main "
-      <> span C.oyster bgChrome "· clean  "
-      <> span C.julep  bgChrome "● connected  "
-      <> padCell
-      <> span C.oyster bgChrome "↑/↓ scroll · enter send · m models · q quit "
-  )
+statusBar :: Theme -> { width :: Int, height :: Int } -> String
+statusBar theme size = Style.render s
+  $ Text
+  $ unpaint
+  $ chrome.bold C.butter " READY "
+      <> chrome.plain theme.fgSubtle "  main "
+      <> chrome.plain theme.fgMostSubtle "· clean  "
+      <> chrome.plain theme.success "● connected  "
+      <> blankRow theme.bgLeastVisible (max 0 (size.width - 90))
+      <> chrome.plain theme.fgMostSubtle "↑/↓ scroll · enter send · m models · q quit "
   where
-  padCell = L.render (L.width (max 0 (size.width - 90)) (L.background bgChrome style)) ""
+  s = Style.do
+    Width size.width
+    Bg theme.bgLeastVisible
+  chrome = paint theme.bgLeastVisible
 
 --------------------------------------------------------------------------------
 -- Fullscreen "Models" modal
 --------------------------------------------------------------------------------
 
-modalView :: { width :: Int, height :: Int } -> String
-modalView size = L.render
-  (L.width size.width (L.height size.height (L.background bgPane style)))
-  (L.place size.width size.height L.center L.center card)
-  where
-  card = L.render
-    ( L.width 60
-        $ L.background C.bbq
-        $ L.foreground C.ash
-        $ L.padding 1 3 1 3
-        $ L.borderForeground C.dolly
-        $ L.borderBackground bgPane
-        $ L.borderStyle L.roundedBorder
-        $ L.borderAll L.roundedBorder
-        $ style
-    )
-    ( L.joinVertical L.left
-        [ bold C.dolly    C.bbq "Models"
-        , span C.charcoal C.bbq "──────────────────────────────────────────────────────"
-        , blank
-        , modelRow true  "claude-opus-4-7"    "anthropic · 200K"
-        , modelRow false "claude-sonnet-4-6"  "anthropic · 200K"
-        , modelRow false "gpt-5"              "openai    · 256K"
-        , modelRow false "gemini-3-pro"       "google    · 1M  "
-        , modelRow false "grok-4-fast"        "xai       ·  64K"
-        , blank
-        , span C.oyster C.bbq "  enter close · esc quit"
-        ]
-    )
-  blank = span C.bbq C.bbq " "
+models :: Array { name :: String, provider :: String }
+models =
+  [ { name: "claude-opus-4-7",   provider: "anthropic · 200K" }
+  , { name: "claude-sonnet-4-6", provider: "anthropic · 200K" }
+  , { name: "gpt-5",             provider: "openai    · 256K" }
+  , { name: "gemini-3-pro",      provider: "google    · 1M  " }
+  , { name: "grok-4-fast",       provider: "xai       ·  64K" }
+  ]
 
-modelRow :: Boolean -> String -> String -> String
-modelRow selected name provider
+modelCount :: Int
+modelCount = Array.length models
+
+card :: Theme -> Int -> String
+card theme selected = Style.render s
+  $ Text
+  $ L.joinVertical (Horizontal L.left) $ Rows
+      ( [ blank
+        , row $ chrome.bold C.dolly "Models"
+        , row $ chrome.plain C.charcoal (repeatStr "─" (contentW - 6))
+        , blank
+        ]
+        <> Array.mapWithIndex
+             (\i m -> row $ modelRow chrome theme (i == selected) m.name m.provider)
+             models
+        <>
+        [ blank
+        , row $ chrome.plain theme.fgMostSubtle "  ↑/↓ navigate · enter close · esc quit"
+        , blank
+        ]
+      )
+  where
+  s = Style.do
+    Width cardWidth
+    Bg theme.bgLeastVisible
+    Fg theme.fgBase
+    Border L.roundedBorder Style.all
+    BorderFg C.dolly
+    BorderBg theme.bgBase
+  cardWidth = 60
+  contentW = cardWidth - 2 -- border takes one cell each side
+  -- 3-left, 3-right gutter baked in.
+  row p = unpaint (gutter <> padToWidth (contentW - 6) p <> gutter)
+  gutter = blankRow theme.bgLeastVisible 3
+  chrome = paint theme.bgLeastVisible
+  blank = unpaint (blankRow theme.bgLeastVisible contentW)
+
+repeatStr :: String -> Int -> String
+repeatStr _ 0 = ""
+repeatStr s n = s <> repeatStr s (n - 1)
+
+modelRow :: Painter -> Theme -> Boolean -> String -> String -> Painted
+modelRow chrome theme selected name provider
   | selected =
-      span C.bok    C.bbq "◆ "
-        <> bold C.butter C.bbq name
-        <> span C.smoke  C.bbq ("  " <> provider)
+      chrome.plain theme.keyword "◆ "
+        <> chrome.bold C.butter name
+        <> chrome.plain theme.fgSubtle ("  " <> provider)
   | otherwise =
-      span C.oyster C.bbq "◇ "
-        <> span C.smoke  C.bbq name
-        <> span C.oyster C.bbq ("  " <> provider)
+      chrome.plain theme.fgMostSubtle "◇ "
+        <> chrome.plain theme.fgSubtle name
+        <> chrome.plain theme.fgMostSubtle ("  " <> provider)
