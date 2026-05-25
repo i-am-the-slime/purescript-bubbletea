@@ -9,13 +9,12 @@ import Bubbletea.Key (Key(..))
 import Data.Maybe (Maybe(..))
 import Data.Tuple.Nested ((/\))
 import Effect (Effect)
-import Effect.Unsafe (unsafePerformEffect)
 import Lipgloss (Color, Style)
 import Lipgloss as L
 import Lipgloss.Charmtone as C
 
 style :: Style
-style = unsafePerformEffect L.newStyle
+style = L.newStyle
 
 main :: Effect Unit
 main = runComponentWith Tea.defaultOptions { withoutCatchPanics = true } app
