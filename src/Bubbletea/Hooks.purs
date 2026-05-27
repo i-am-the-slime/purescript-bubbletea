@@ -1,8 +1,10 @@
 module Bubbletea.Hooks
   ( Component
   , Setter
+  , Modifier
   , HookMsg
   , useState
+  , useStateM
   , useKey
   , useCmd
   , useChild
@@ -54,6 +56,7 @@ fromAny = unsafeCoerce
 -- | values via `Setter` (returned from `useState`) or `useCmd`.
 data HookMsg
   = SetSlot Int AnyVal
+  | ModifySlot Int (AnyVal -> AnyVal)
   | UserHook (Cmd HookMsg)
   | ChildMsg Int AnyVal
 
@@ -100,6 +103,14 @@ derive newtype instance Monad Component
 -- | it to enqueue a state update — the next render sees the new value.
 type Setter a = a -> Cmd HookMsg
 
+-- | The functional sibling of `Setter`. Dispatches a slot update that reads
+-- | the *current* slot value at handling time and applies `f` to it. Required
+-- | whenever the setter is called from a closure that outlives the render in
+-- | which it was constructed — most importantly the cmd registered by
+-- | `useTick`, which is captured once on first render. `set (value + 1)`
+-- | would always send `1`; `modify (\n -> n + 1)` is closure-stale-safe.
+type Modifier a = (a -> a) -> Cmd HookMsg
+
 useState :: forall a. a -> Component (a /\ Setter a)
 useState initial = Component do
   ctx <- get
@@ -109,6 +120,23 @@ useState initial = Component do
         Nothing -> initial /\ snoc ctx.slots (toAny initial)
   modify_ _ { slots = slots', index = i + 1 }
   pure (value /\ \v -> (pure (SetSlot i (toAny v)) :: Cmd HookMsg))
+
+-- | Like `useState`, but also returns a `modify` that applies a function to
+-- | the current slot value when handled. Use this when the setter lives
+-- | inside a long-lived cmd (`useTick`, `useEffectOnce`, async callbacks).
+useStateM :: forall a. a -> Component { value :: a, set :: Setter a, modify :: Modifier a }
+useStateM initial = Component do
+  ctx <- get
+  let i = ctx.index
+  let value /\ slots' = case ctx.slots !! i of
+        Just stored -> fromAny stored /\ ctx.slots
+        Nothing -> initial /\ snoc ctx.slots (toAny initial)
+  modify_ _ { slots = slots', index = i + 1 }
+  pure
+    { value
+    , set: \v -> pure (SetSlot i (toAny v))
+    , modify: \f -> pure (ModifySlot i (\a -> toAny (f (fromAny a))))
+    }
 
 -- | Wire a list of keys to a Cmd. Recollected on every render — closures
 -- | can safely reference state values captured during the render.
@@ -300,6 +328,12 @@ buildArgs options theme component = do
   updateModel slots = case _ of
     Right (SetSlot i v) ->
       let slots1 = writeSlot i v slots
+          _ /\ ctx = renderComponent theme component slots1
+      in ctx.slots /\ Tea.batch ctx.effectCmds
+    Right (ModifySlot i f) ->
+      let slots1 = case slots !! i of
+            Just stored -> writeSlot i (f stored) slots
+            Nothing -> slots
           _ /\ ctx = renderComponent theme component slots1
       in ctx.slots /\ Tea.batch ctx.effectCmds
     Right (UserHook cmd) -> slots /\ cmd
