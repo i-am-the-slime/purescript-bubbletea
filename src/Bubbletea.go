@@ -9,13 +9,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/i-am-the-slime/iris-go/aff"
+	"github.com/i-am-the-slime/iris-go/eventloop"
 )
 
-// PureScript runs under iris-go's baton, one goroutine at a time. Bubble Tea
-// calls Init, Update and View, and runs commands, on goroutines of its own, so
-// every call into PureScript below takes the baton with aff.Exclusive, and no
-// Go call that waits holds it.
+// Bubble Tea calls Init, Update and View, and runs commands, on goroutines of
+// its own. The effectful PureScript functions below take their turn on
+// iris-go's event loop themselves, and the pure ones need none, so they are
+// called like any Go function.
 
 type NativeMsg = tea.Msg
 
@@ -85,75 +85,58 @@ func FromNative[M any](native tea.Cmd) Cmd[M] {
 	return Cmd[M]{kind: nativeCmd, native: native}
 }
 
-// onBaton delivers a message from a command's goroutine: it computes the
-// message, and maps it to the program's, while holding the baton.
-func onBaton[M any](deliver func(M) tea.Msg, produce func() M) tea.Msg {
-	var delivered tea.Msg
-	aff.Exclusive(func() { delivered = deliver(produce()) })
-	return delivered
-}
-
 func leaf[M any](build func(deliver func(M) tea.Msg) tea.Cmd) Cmd[M] {
 	return Cmd[M]{kind: leafCmd, leaf: build}
 }
 
 func Emit[M any](value M) Cmd[M] {
 	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return func() tea.Msg { return onBaton(deliver, func() M { return value }) }
+		return func() tea.Msg { return deliver(value) }
 	})
 }
 
 func Perform[M any](effect func() M) Cmd[M] {
 	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return func() tea.Msg { return onBaton(deliver, effect) }
+		return func() tea.Msg { return deliver(effect()) }
 	})
 }
 
-// PerformAsync starts the PureScript action on the baton and waits, off the
-// baton, for its first answer. Later answers are dropped.
+// PerformAsync starts the PureScript action and waits for its first answer.
+// Later answers are dropped.
 func PerformAsync[M any](start func(func(M))) Cmd[M] {
 	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
 		return func() tea.Msg {
 			answered := make(chan M, 1)
-			aff.Exclusive(func() {
-				start(func(value M) {
-					select {
-					case answered <- value:
-					default:
-					}
-				})
+			start(func(value M) {
+				select {
+				case answered <- value:
+				default:
+				}
 			})
-			value := <-answered
-			return onBaton(deliver, func() M { return value })
+			return deliver(<-answered)
 		}
 	})
 }
 
 func AfterImpl[M any](milliseconds float64, value M) Cmd[M] {
 	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return tea.Tick(duration(milliseconds), func(time.Time) tea.Msg {
-			return onBaton(deliver, func() M { return value })
-		})
+		return tea.Tick(duration(milliseconds), func(time.Time) tea.Msg { return deliver(value) })
 	})
 }
 
 func EveryImpl[M any](milliseconds float64, value M) Cmd[M] {
 	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return tea.Every(duration(milliseconds), func(time.Time) tea.Msg {
-			return onBaton(deliver, func() M { return value })
-		})
+		return tea.Every(duration(milliseconds), func(time.Time) tea.Msg { return deliver(value) })
 	})
 }
 
 func ExecImpl[M any](program string, arguments []string, failed func(string) M, finished M) Cmd[M] {
 	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
 		return tea.ExecProcess(exec.Command(program, arguments...), func(err error) tea.Msg {
-			return onBaton(deliver, func() M {
-				if err != nil {
-					return failed(err.Error())
-				}
-				return finished
-			})
+			if err != nil {
+				return deliver(failed(err.Error()))
+			}
+			return deliver(finished)
 		})
 	})
 }
@@ -208,14 +191,11 @@ type model[M any] struct {
 func (m model[M]) Init() tea.Cmd { return toTea(m.init, deliver[M]) }
 
 func (m model[M]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	var next Cmd[M]
-	aff.Exclusive(func() { next = m.update(msg) })
-	return m, toTea(next, deliver[M])
+	return m, toTea(m.update(msg), deliver[M])
 }
 
 func (m model[M]) View() tea.View {
-	var frame tea.View
-	aff.Exclusive(func() { frame = m.view() })
+	frame := m.view()
 	m.running.remember(frame.Content)
 	return frame
 }
@@ -249,7 +229,7 @@ func (r *running) forward() {
 }
 
 // StartImpl runs the program on a goroutine of its own and calls ended or
-// failed, on the baton, once it stops. Until then it keeps the program alive.
+// failed once it stops. Until then it keeps the program alive.
 // Scripted runs (width > 0) read no terminal input and draw nothing.
 func StartImpl[M any](
 	width int32,
@@ -271,17 +251,15 @@ func StartImpl[M any](
 		)
 	}
 	r.program = tea.NewProgram(model[M]{init: init, update: update, view: view, running: r}, options...)
-	retire := aff.Hold()
+	retire := eventloop.Hold()
 	go r.forward()
 	go func() {
 		_, err := r.program.Run()
-		aff.Exclusive(func() {
-			if err != nil {
-				failed(err.Error())
-			} else {
-				ended()
-			}
-		})
+		if err != nil {
+			failed(err.Error())
+		} else {
+			ended()
+		}
 		retire()
 	}()
 	return r
