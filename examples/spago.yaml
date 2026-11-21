@@ -6,7 +6,10 @@ package:
     - bubbletea
     - aff
     - effect
+    - either
+    - glamour
     - harmonica
+    - huh
     - integers
     - lipgloss
     - numbers
@@ -29,5 +32,9 @@ workspace:
       path: ../../purescript-bubbles
     harmonica:
       path: ../../purescript-harmonica
+    huh:
+      path: ../../purescript-huh
+    glamour:
+      path: ../../purescript-glamour
     lipgloss:
       path: ../../purescript-lipgloss

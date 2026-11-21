@@ -25,6 +25,7 @@ import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual, shouldSatisfy)
 import Test.Spec.Reporter.Console (consoleReporter)
 import Test.Spec.Runner (defaultConfig, evalSpecT)
+import Signup as Signup
 import Test.Spec.Summary (successful)
 import Todo as Todo
 
@@ -94,3 +95,20 @@ specs = describe "examples" do
     result <- Test.run [ Wait (Milliseconds 900.0) ] Deploy.app
     result.frame `shouldSatisfy` contains (Pattern "✓ Compile PureScript to Go")
     result.frame `shouldSatisfy` (not <<< contains (Pattern "Deployed."))
+
+  it "Signup asks page by page and welcomes you in Markdown" do
+    result <- Test.runComponent
+      [ Type "Ada", Press (key Enter), Type "ada@example.com", Press (key Enter)
+      , Press (key Down), Press (key Enter)
+      , Press (key Space), Press (key Down), Press (key Space), Press (key Enter)
+      , Type "y"
+      ]
+      Signup.app
+    result.frame `shouldSatisfy` contains (Pattern "Hi Ada!")
+    result.frame `shouldSatisfy` contains (Pattern "Team")
+    result.frame `shouldSatisfy` contains (Pattern "CLIs")
+    result.frame `shouldSatisfy` contains (Pattern "Terms accepted")
+
+  it "Signup checks the email before moving on" do
+    result <- Test.runComponent [ Type "Ada", Press (key Enter), Type "nope", Press (key Enter) ] Signup.app
+    result.frame `shouldSatisfy` contains (Pattern "that doesn't look like an email")

@@ -10,7 +10,10 @@
             "bubbles",
             "bubbletea",
             "effect",
+            "either",
+            "glamour",
             "harmonica",
+            "huh",
             "integers",
             "lipgloss",
             "maybe",
@@ -627,8 +630,14 @@
       "bubbletea": {
         "path": ".."
       },
+      "glamour": {
+        "path": "../../purescript-glamour"
+      },
       "harmonica": {
         "path": "../../purescript-harmonica"
+      },
+      "huh": {
+        "path": "../../purescript-huh"
       },
       "lipgloss": {
         "path": "../../purescript-lipgloss"
@@ -980,11 +989,34 @@
         "unfoldable"
       ]
     },
+    "glamour": {
+      "type": "local",
+      "path": "../../purescript-glamour",
+      "dependencies": [
+        "either",
+        "prelude"
+      ]
+    },
     "harmonica": {
       "type": "local",
       "path": "../../purescript-harmonica",
       "dependencies": [
         "prelude"
+      ]
+    },
+    "huh": {
+      "type": "local",
+      "path": "../../purescript-huh",
+      "dependencies": [
+        "aff",
+        "arrays",
+        "bubbletea",
+        "effect",
+        "either",
+        "exceptions",
+        "maybe",
+        "prelude",
+        "tuples"
       ]
     },
     "identity": {
