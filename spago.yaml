@@ -1,30 +1,31 @@
 package:
   name: bubbletea
+  description: Bubble Tea terminal UIs for PureScript compiled to Go with Iris
   dependencies:
-    - effect
     - aff
-    - prelude
-    - maybe
     - arrays
-    - functions
-    - either
-    - tuples
+    - avar
     - datetime
-    - newtype
-    - strings
-    - enums
-    - transformers
+    - effect
+    - either
+    - exceptions
     - foldable-traversable
+    - integers
     - lipgloss
-  build:
-    strict: true
-    pedantic_packages: true
-
+    - maybe
+    - newtype
+    - prelude
+    - refs
+    - strings
+    - transformers
+    - tuples
+  test:
+    main: Test.Main
+    dependencies:
+      - spec
 workspace:
-  package_set:
-    registry: 49.0.0
-  extra_packages:
+  packageSet:
+    registry: 73.2.0
+  extraPackages:
     lipgloss:
       path: ../purescript-lipgloss
-  backend:
-    cmd: echo "uses psgo backend"

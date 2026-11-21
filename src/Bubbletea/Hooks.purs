@@ -1,384 +1,328 @@
+-- | Components with hooks: no model, no messages, no `update`.
+-- |
+-- |     counter :: Component
+-- |     counter = do
+-- |       count <- useState 0
+-- |       useKey [ Up ] (modify count (_ + 1))
+-- |       useKey [ Char 'q' ] quit
+-- |       render do
+-- |         n <- get count
+-- |         pure (Tea.view ("Count: " <> show n))
+-- |
+-- | The hooks run once, when the component starts. `render` runs for every
+-- | frame. Handlers run when their event comes and always see the latest
+-- | state.
 module Bubbletea.Hooks
   ( Component
-  , Setter
-  , Modifier
-  , HookMsg
+  , Hooks
+  , Action
+  , State
+  , render
   , useState
-  , useStateM
+  , get
+  , set
+  , modify
   , useKey
-  , useCmd
-  , useChild
-  , useEffect
-  , useEffectOnce
+  , useKeystroke
+  , useEvent
   , useResize
-  , useTheme
-  , usePrevious
+  , useSize
   , useTick
-  , useFocusRing
+  , useCommand
+  , useEffect
   , useAsync
   , RemoteData(..)
-  , ChildHandle
+  , useFocusRing
+  , FocusRing
+  , useModel
+  , useTheme
+  , quit
+  , command
   , runComponent
-  , runComponentWith
   , runWithTheme
+  , program
   ) where
 
 import Prelude
 
-import Bubbletea (Cmd, NewProgramArgs, SystemMsg(..), ViewSpec, defaultOptions, newProgram, runProgram)
+import Bubbletea (Cmd, Event(..), Program, Size, View)
 import Bubbletea as Tea
-import Bubbletea.Hookable (class Hookable, hookHandleSystem, hookUpdate)
-import Bubbletea.Key (Binding, Key, fromKeys)
-import Bubbletea.Theme (Theme, charmtonePantera)
+import Bubbletea.Key (KeyCode)
 import Bubbletea.Key as Key
-import Control.Monad.State (State, get, modify_, runState)
-import Data.Array (findMap, mapWithIndex, snoc, (!!))
+import Bubbletea.Theme (Theme, charmtonePantera)
+import Data.Array (any, elem, snoc)
 import Data.Either (Either(..))
+import Data.Foldable (for_)
 import Data.Maybe (Maybe(..))
-import Data.Tuple.Nested (type (/\), (/\))
 import Data.Time.Duration (Milliseconds)
+import Data.Tuple.Nested (type (/\), (/\))
 import Effect (Effect)
-import Effect.Aff (Aff)
-import Effect.Unsafe (unsafePerformEffect)
-import Unsafe.Coerce (unsafeCoerce)
+import Effect.Aff (Aff, launchAff_, makeAff, nonCanceler)
+import Effect.Class (class MonadEffect, liftEffect)
+import Effect.Exception (error)
+import Effect.Ref (Ref)
+import Effect.Ref as Ref
 
--- Each slot stores a state cell, type-erased. Hooks must be invoked in the
--- same order every render — the slot index comes from call order, React-style.
-foreign import data AnyVal :: Type
+-- | Hooks that end in what to show.
+type Component = Hooks (Action View)
 
-toAny :: forall a. a -> AnyVal
-toAny = unsafeCoerce
+-- | Setting up a component: runs once, when it starts.
+newtype Hooks a = Hooks (Env -> Effect a)
 
-fromAny :: forall a. AnyVal -> a
-fromAny = unsafeCoerce
+-- | What happens on an event or a frame: read and change state, quit, run
+-- | commands.
+data Action a = Action (Env -> Effect a)
 
--- | The message type flowing through the underlying TEA loop. Users build
--- | values via `Setter` (returned from `useState`) or `useCmd`.
-data HookMsg
-  = SetSlot Int AnyVal
-  | ModifySlot Int (AnyVal -> AnyVal)
-  | UserHook (Cmd HookMsg)
-  | ChildMsg Int AnyVal
-
--- | Render context — slots, the call-order index, and key bindings collected
--- | during this render.
-type Ctx =
-  { slots :: Array AnyVal
-  , index :: Int
-  , bindings :: Array { binding :: Binding, cmd :: Cmd HookMsg }
-  , initCmds :: Array (Cmd HookMsg)
-  , effectCmds :: Array (Cmd HookMsg)
-  , resizeHandlers :: Array ({ width :: Int, height :: Int } -> Cmd HookMsg)
+type Env =
+  { outbox :: Ref (Array (Cmd (Action Unit)))
+  , listeners :: Ref (Array (Event (Action Unit) -> Action Unit))
+  , watchers :: Ref (Array (Action Unit))
   , theme :: Theme
-  , children :: Array
-      { idx :: Int
-      , dispatch :: AnyVal -> AnyVal -> AnyVal /\ Cmd HookMsg
-      , forwardSystem :: SystemMsg -> AnyVal -> AnyVal /\ Cmd HookMsg
-      }
   }
 
-emptyCtx :: Ctx
-emptyCtx =
-  { slots: []
-  , index: 0
-  , bindings: []
-  , initCmds: []
-  , effectCmds: []
-  , resizeHandlers: []
-  , theme: charmtonePantera
-  , children: []
-  }
+instance Functor Hooks where
+  map f (Hooks run) = Hooks \env -> map f (run env)
 
--- | A component is a deterministic computation that produces a `ViewSpec`
--- | from the current slot vector.
-newtype Component a = Component (State Ctx a)
+instance Apply Hooks where
+  apply = ap
 
-derive newtype instance Functor Component
-derive newtype instance Apply Component
-derive newtype instance Applicative Component
-derive newtype instance Bind Component
-derive newtype instance Monad Component
+instance Applicative Hooks where
+  pure a = Hooks \_ -> pure a
 
--- | The callback returned alongside the current value from `useState`. Call
--- | it to enqueue a state update — the next render sees the new value.
-type Setter a = a -> Cmd HookMsg
+instance Bind Hooks where
+  bind (Hooks run) f = Hooks \env -> do
+    a <- run env
+    runHooks env (f a)
 
--- | The functional sibling of `Setter`. Dispatches a slot update that reads
--- | the *current* slot value at handling time and applies `f` to it. Required
--- | whenever the setter is called from a closure that outlives the render in
--- | which it was constructed — most importantly the cmd registered by
--- | `useTick`, which is captured once on first render. `set (value + 1)`
--- | would always send `1`; `modify (\n -> n + 1)` is closure-stale-safe.
-type Modifier a = (a -> a) -> Cmd HookMsg
+instance Monad Hooks
 
-useState :: forall a. a -> Component (a /\ Setter a)
-useState initial = Component do
-  ctx <- get
-  let i = ctx.index
-  let value /\ slots' = case ctx.slots !! i of
-        Just stored -> fromAny stored /\ ctx.slots
-        Nothing -> initial /\ snoc ctx.slots (toAny initial)
-  modify_ _ { slots = slots', index = i + 1 }
-  pure (value /\ \v -> (pure (SetSlot i (toAny v)) :: Cmd HookMsg))
+instance MonadEffect Hooks where
+  liftEffect effect = Hooks \_ -> effect
 
--- | Like `useState`, but also returns a `modify` that applies a function to
--- | the current slot value when handled. Use this when the setter lives
--- | inside a long-lived cmd (`useTick`, `useEffectOnce`, async callbacks).
-useStateM :: forall a. a -> Component { value :: a, set :: Setter a, modify :: Modifier a }
-useStateM initial = Component do
-  ctx <- get
-  let i = ctx.index
-  let value /\ slots' = case ctx.slots !! i of
-        Just stored -> fromAny stored /\ ctx.slots
-        Nothing -> initial /\ snoc ctx.slots (toAny initial)
-  modify_ _ { slots = slots', index = i + 1 }
-  pure
-    { value
-    , set: \v -> pure (SetSlot i (toAny v))
-    , modify: \f -> pure (ModifySlot i (\a -> toAny (f (fromAny a))))
-    }
+instance Functor Action where
+  map f (Action run) = Action \env -> map f (run env)
 
--- | Wire a list of keys to a Cmd. Recollected on every render — closures
--- | can safely reference state values captured during the render.
-useKey :: Array Key -> Cmd HookMsg -> Component Unit
-useKey ks cmd = Component do
-  modify_ \c -> c { bindings = snoc c.bindings { binding: fromKeys ks, cmd } }
+instance Apply Action where
+  apply = ap
 
--- | Fire a Cmd once, after the first render.
-useCmd :: Cmd HookMsg -> Component Unit
-useCmd cmd = Component do
-  modify_ \c -> c { initCmds = snoc c.initCmds cmd }
+instance Applicative Action where
+  pure a = Action \_ -> pure a
 
--- | Alias for `useCmd` — reads better at call sites that care about the
--- | "fires once on mount" intent.
-useEffectOnce :: Cmd HookMsg -> Component Unit
-useEffectOnce = useCmd
+instance Bind Action where
+  bind (Action run) f = Action \env -> do
+    a <- run env
+    runAction env (f a)
 
--- | Re-fire `mkCmd dep` whenever `dep` changes between renders. The slot
--- | stores the previous dep so equality decides whether to dispatch.
--- | First render always fires (no prior to compare against).
-useEffect :: forall a. Eq a => a -> (a -> Cmd HookMsg) -> Component Unit
-useEffect dep mkCmd = Component do
-  ctx <- get
-  let i = ctx.index
-  let unchanged = case ctx.slots !! i of
-        Just stored -> fromAny stored == dep
-        Nothing -> false
-  let slots' = case ctx.slots !! i of
-        Just _ -> writeAt i (toAny dep) ctx.slots
-        Nothing -> snoc ctx.slots (toAny dep)
-  let effectCmds' = if unchanged then ctx.effectCmds else snoc ctx.effectCmds (mkCmd dep)
-  modify_ _ { slots = slots', index = i + 1, effectCmds = effectCmds' }
+instance Monad Action
+
+instance MonadEffect Action where
+  liftEffect effect = Action \_ -> effect
+
+instance Semigroup a => Semigroup (Action a) where
+  append a b = append <$> a <*> b
+
+instance Monoid a => Monoid (Action a) where
+  mempty = pure mempty
+
+runHooks :: forall a. Env -> Hooks a -> Effect a
+runHooks env (Hooks run) = run env
+
+runAction :: forall a. Env -> Action a -> Effect a
+runAction env (Action run) = run env
+
+-- | What to show, every frame. The last of a component's hooks.
+render :: Action View -> Component
+render = pure
+
+--------------------------------------------------------------------------------
+-- State
+--------------------------------------------------------------------------------
+
+-- | A piece of state.
+newtype State a = State (Ref a)
+
+useState :: forall a. a -> Hooks (State a)
+useState initial = State <$> liftEffect (Ref.new initial)
+
+get :: forall a. State a -> Action a
+get (State ref) = Ref.read ref # liftEffect
+
+set :: forall a. State a -> a -> Action Unit
+set (State ref) value = Ref.write value ref # liftEffect
+
+modify :: forall a. State a -> (a -> a) -> Action Unit
+modify (State ref) f = Ref.modify_ f ref # liftEffect
+
+--------------------------------------------------------------------------------
+-- Events
+--------------------------------------------------------------------------------
+
+-- | Run the action when one of the keys is pressed without `ctrl` or `alt`.
+-- |
+-- |     useKey [ Up, Char 'k' ] (modify count (_ + 1))
+useKey :: Array KeyCode -> Action Unit -> Hooks Unit
+useKey codes action = useEvent case _ of
+  KeyPress pressed | any (\code -> Key.is code pressed) codes -> action
+  _ -> pure unit
+
+-- | Run the action on keystrokes as Bubble Tea spells them.
+-- |
+-- |     useKeystroke [ "ctrl+c" ] quit
+useKeystroke :: Array String -> Action Unit -> Hooks Unit
+useKeystroke keystrokes action = useEvent case _ of
+  KeyPress pressed | pressed.keystroke `elem` keystrokes -> action
+  _ -> pure unit
+
+-- | React to every event from the terminal.
+useEvent :: (Event (Action Unit) -> Action Unit) -> Hooks Unit
+useEvent listener = Hooks \env -> Ref.modify_ (flip snoc listener) env.listeners
+
+useResize :: (Size -> Action Unit) -> Hooks Unit
+useResize handler = useEvent case _ of
+  Resize size -> handler size
+  _ -> pure unit
+
+-- | The terminal's size, kept up to date.
+useSize :: Hooks (State Size)
+useSize = do
+  size <- useState { width: 80, height: 24 }
+  useResize (set size)
+  pure size
+
+-- | Run the action again and again, a while apart.
+useTick :: Milliseconds -> Action Unit -> Hooks Unit
+useTick interval action = useCommand (tick unit)
   where
-  writeAt i v = mapWithIndex \j x -> if j == i then v else x
+  tick _ = Tea.after interval (action *> later tick)
+  later next = Action \env -> runAction env (command (next unit))
 
--- | Handle returned from `useChild`: read the current child state, or push
--- | an updated one back into the slot via `set`.
-type ChildHandle c =
-  { handle :: c
-  , set :: c -> Cmd HookMsg
-  }
+-- | Run a command when the component starts.
+useCommand :: Cmd (Action Unit) -> Hooks Unit
+useCommand cmd = Hooks \env -> runAction env (command cmd)
 
--- | Mount a bubble component. The first render runs `mkChild` (typically
--- | `TextInput.new {...}`) to allocate the underlying state; subsequent
--- | renders read it back from the slot. Child Cmds and `SystemMsg`s are
--- | routed through the bubble's `Hookable` instance automatically.
-useChild
-  :: forall c m
-   . Hookable c m
-  => Effect c
-  -> Component (ChildHandle c)
-useChild mkChild = Component do
-  ctx <- get
-  let i = ctx.index
-  let child = case ctx.slots !! i of
-        Just stored -> fromAny stored
-        Nothing -> unsafePerformEffect mkChild
-  let slots' = case ctx.slots !! i of
-        Just _ -> ctx.slots
-        Nothing -> snoc ctx.slots (toAny child)
-  let dispatcher =
-        { idx: i
-        , dispatch: \msgAny stateAny ->
-            let c /\ cmd = hookUpdate (fromAny msgAny :: m) (fromAny stateAny :: c)
-            in toAny c /\ wrapChildCmd i cmd
-        , forwardSystem: \sys stateAny ->
-            let c /\ cmd = hookHandleSystem sys (fromAny stateAny :: c)
-            in toAny c /\ wrapChildCmd i cmd
-        }
-  modify_ _
-    { slots = slots'
-    , index = i + 1
-    , children = snoc ctx.children dispatcher
-    }
-  pure { handle: child, set: \c -> pure (SetSlot i (toAny c)) }
+-- | Run the action whenever the value changes, and once at the start.
+-- |
+-- |     useEffect (get selected) \i -> command (Tea.println ("selected " <> show i))
+useEffect :: forall a. Eq a => Action a -> (a -> Action Unit) -> Hooks Unit
+useEffect current action = do
+  previous <- liftEffect (Ref.new Nothing)
+  Hooks \env -> do
+    let watcher = check previous
+    Ref.modify_ (flip snoc watcher) env.watchers
+    runAction env watcher
+  where
+  check previous = do
+    value <- current
+    before <- Ref.read previous # liftEffect
+    when (before /= Just value) do
+      Ref.write (Just value) previous # liftEffect
+      action value
 
--- A child's outgoing Cmd, retagged so the runtime can route it back.
-wrapChildCmd :: forall m. Int -> Cmd m -> Cmd HookMsg
-wrapChildCmd i = map (\m -> ChildMsg i (toAny m))
-
--- | Subscribe to terminal resize events. The handler runs every time the
--- | terminal changes size and the Cmd it returns is dispatched to the loop —
--- | typically `setSize newSize` from a `useState` cell.
-useResize :: ({ width :: Int, height :: Int } -> Cmd HookMsg) -> Component Unit
-useResize handler = Component do
-  modify_ \c -> c { resizeHandlers = snoc c.resizeHandlers handler }
-
--- | Read the ambient theme. Defaults to `charmtonePantera`; swap at the root
--- | via `runWithTheme`.
-useTheme :: Component Theme
-useTheme = Component (_.theme <$> get)
-
--- | The value from the previous render. `Nothing` on the first render.
--- | Use for change-detection without mirroring state into a second cell.
-usePrevious :: forall a. a -> Component (Maybe a)
-usePrevious current = Component do
-  ctx <- get
-  let i = ctx.index
-  let prev = (fromAny :: AnyVal -> a) <$> (ctx.slots !! i)
-  let slots' = case ctx.slots !! i of
-        Just _ -> mapWithIndex (\j x -> if j == i then toAny current else x) ctx.slots
-        Nothing -> snoc ctx.slots (toAny current)
-  modify_ _ { slots = slots', index = i + 1 }
-  pure prev
-
--- | Dispatch a Cmd on a periodic interval. Fires until the program exits.
-useTick :: Milliseconds -> Cmd HookMsg -> Component Unit
-useTick interval cmd = useCmd (Tea.every interval (pure (UserHook cmd)))
-
--- | A rotating focus index across `count` slots. Wrap-around on next/prev.
-useFocusRing
-  :: Int
-  -> Component
-       { focused :: Int
-       , next :: Cmd HookMsg
-       , prev :: Cmd HookMsg
-       , set :: Int -> Cmd HookMsg
-       }
-useFocusRing count = do
-  focused /\ setFocused <- useState 0
-  pure
-    { focused
-    , next: setFocused (mod (focused + 1) count)
-    , prev: setFocused (mod (focused - 1 + count) count)
-    , set: setFocused
-    }
-
--- | Result of an async load: starts `Loading`, settles to `Failure e` or
--- | `Success a`. `NotAsked` is provided for stores that pre-init.
+-- | Where an `Aff` has got to.
 data RemoteData e a
-  = NotAsked
-  | Loading
+  = Loading
   | Failure e
   | Success a
 
--- | Fire an `Aff` once on mount. The hook re-renders with `Loading`,
--- | then with `Failure` or `Success` when the Aff settles.
-useAsync :: forall e a. Aff (Either e a) -> Component (RemoteData e a)
+derive instance (Eq e, Eq a) => Eq (RemoteData e a)
+
+-- | Run the `Aff` when the component starts and follow it.
+useAsync :: forall e a. Aff (Either e a) -> Hooks (State (RemoteData e a))
 useAsync aff = do
-  state /\ setState <- useState (Loading :: RemoteData e a)
-  useCmd $ Tea.execAff do
-    result <- aff
-    pure $ UserHook case result of
-      Left e -> setState (Failure e)
-      Right a -> setState (Success a)
+  state <- useState Loading
+  useCommand (Tea.performAff (settle state <$> aff))
+  pure state
+  where
+  settle state = case _ of
+    Left failure -> set state (Failure failure)
+    Right success -> set state (Success success)
+
+type FocusRing =
+  { focused :: State Int
+  , next :: Action Unit
+  , previous :: Action Unit
+  }
+
+-- | Which of `count` things has the focus. `next` and `previous` wrap around.
+useFocusRing :: Int -> Hooks FocusRing
+useFocusRing count = do
+  focused <- useState 0
+  pure
+    { focused
+    , next: modify focused \i -> (i + 1) `mod` count
+    , previous: modify focused \i -> (i - 1 + count) `mod` count
+    }
+
+-- | Keep a component with an Elm-style `update` in state, and hand it every
+-- | event. This is how the bubbles become hooks.
+useModel :: forall c. c -> (Event (Action Unit) -> c -> c /\ Cmd (Action Unit)) -> Hooks (State c)
+useModel initial update = do
+  state <- useState initial
+  useEvent \event -> do
+    current <- get state
+    let next /\ cmd = update event current
+    set state next
+    command cmd
   pure state
 
--- | Run a hook-based component with default program options.
-runComponent :: Component ViewSpec -> Effect Unit
-runComponent = runComponentWith defaultOptions
+-- | The theme, from `runWithTheme`.
+useTheme :: Hooks Theme
+useTheme = Hooks \env -> pure env.theme
 
-runComponentWith :: Tea.ProgramOptions -> Component ViewSpec -> Effect Unit
-runComponentWith options = runWith options charmtonePantera
+--------------------------------------------------------------------------------
+-- Actions
+--------------------------------------------------------------------------------
 
--- | Run with an explicit theme injected into every render's `useTheme`.
-runWithTheme :: Theme -> Component ViewSpec -> Effect Unit
-runWithTheme = runWith defaultOptions
+quit :: Action Unit
+quit = command Tea.quit
 
-runWith :: Tea.ProgramOptions -> Theme -> Component ViewSpec -> Effect Unit
-runWith options theme component = do
-  program <- newProgram (buildArgs options theme component)
-  _ <- runProgram program
-  pure unit
+-- | Run a command. Its messages are actions, which run when they come back.
+command :: Cmd (Action Unit) -> Action Unit
+command cmd = Action \env -> Ref.modify_ (flip snoc cmd) env.outbox
 
--- | Model = the slot vector. The component body is replayed on every
--- | render and on every event (to recollect key bindings against the fresh
--- | state).
-type Model = Array AnyVal
+--------------------------------------------------------------------------------
+-- Running
+--------------------------------------------------------------------------------
 
-renderComponent :: Theme -> Component ViewSpec -> Model -> ViewSpec /\ Ctx
-renderComponent theme (Component st) slots = runState st (emptyCtx { slots = slots, theme = theme })
+runComponent :: Component -> Effect Unit
+runComponent = runWithTheme charmtonePantera
 
-buildArgs
-  :: Tea.ProgramOptions
-  -> Theme
-  -> Component ViewSpec
-  -> NewProgramArgs Model HookMsg
-buildArgs options theme component = do
-  let _ /\ initCtx = renderComponent theme component []
-  { init: initCtx.slots /\ Tea.batch (initCtx.initCmds <> initCtx.effectCmds)
-  , update: updateModel
-  , view: \slots ->
-      let v /\ _ = renderComponent theme component slots
-      in v
-  , options
-  }
+runWithTheme :: Theme -> Component -> Effect Unit
+runWithTheme theme component = launchAff_ do
+  started <- program theme component # liftEffect
+  makeAff \done -> do
+    _ <- Tea.start started { ended: done (Right unit), failed: error >>> Left >>> done }
+    pure nonCanceler
+
+-- | Start the component's hooks, for `Bubbletea.start` or `Bubbletea.Test`.
+program :: Theme -> Component -> Effect (Program (Action Unit))
+program theme component = do
+  env <- newEnv
+  frame <- runHooks env component
+  init <- drain env
+  pure
+    { init
+    , update: \event -> do
+        react env event
+        drain env
+    , view: runAction env frame
+    }
   where
-  updateModel :: Model -> Either SystemMsg HookMsg -> Model /\ Cmd HookMsg
-  updateModel slots = case _ of
-    Right (SetSlot i v) ->
-      let slots1 = writeSlot i v slots
-          _ /\ ctx = renderComponent theme component slots1
-      in ctx.slots /\ Tea.batch ctx.effectCmds
-    Right (ModifySlot i f) ->
-      let slots1 = case slots !! i of
-            Just stored -> writeSlot i (f stored) slots
-            Nothing -> slots
-          _ /\ ctx = renderComponent theme component slots1
-      in ctx.slots /\ Tea.batch ctx.effectCmds
-    Right (UserHook cmd) -> slots /\ cmd
-    Right (ChildMsg i raw) ->
-      let _ /\ ctx = renderComponent theme component slots
-      in case findMap (\d -> if d.idx == i then Just d else Nothing) ctx.children of
-        Nothing -> slots /\ Tea.none
-        Just d ->
-          case slots !! i of
-            Nothing -> slots /\ Tea.none
-            Just stateAny ->
-              let newState /\ cmd = d.dispatch raw stateAny
-              in writeSlot i newState slots /\ cmd
-    Left sys ->
-      let _ /\ ctx = renderComponent theme component slots
-          childResults = ctx.children # map \d -> case slots !! d.idx of
-            Nothing -> { idx: d.idx, state: Nothing, cmd: Tea.none }
-            Just stateAny ->
-              let s /\ c = d.forwardSystem sys stateAny
-              in { idx: d.idx, state: Just s, cmd: c }
-          slotsAfter = foldlChildren childResults slots
-          childCmds = map _.cmd childResults
-      in slotsAfter /\ Tea.batch (childCmds <> snoc ctx.effectCmds (matchSystem sys ctx))
+  newEnv = do
+    outbox <- Ref.new []
+    listeners <- Ref.new []
+    watchers <- Ref.new []
+    pure { outbox, listeners, watchers, theme }
 
-  foldlChildren
-    :: Array { idx :: Int, state :: Maybe AnyVal, cmd :: Cmd HookMsg }
-    -> Model
-    -> Model
-  foldlChildren rs m0 = mapWithIndex
-    (\j v -> case findMap (\r -> if r.idx == j then r.state else Nothing) rs of
-        Just newV -> newV
-        Nothing -> v)
-    m0
+  react env event = do
+    case event of
+      Message action -> runAction env action
+      _ -> Ref.read env.listeners >>= traverseWith env event
+    Ref.read env.watchers >>= \watchers -> for_ watchers (runAction env)
 
-  matchSystem :: SystemMsg -> Ctx -> Cmd HookMsg
-  matchSystem sys ctx = case sys of
-    KeyPress key -> case findMap (matchBinding key) ctx.bindings of
-      Just cmd -> cmd
-      Nothing -> Tea.none
-    Resize size -> Tea.batch (map (\h -> h size) ctx.resizeHandlers)
-    _ -> Tea.none
+  traverseWith env event listeners = for_ listeners \listener -> runAction env (listener event)
 
-  matchBinding key kb
-    | Key.matches kb.binding key = Just kb.cmd
-    | otherwise = Nothing
-
-  writeSlot :: Int -> AnyVal -> Model -> Model
-  writeSlot i v = mapWithIndex \j x -> if j == i then v else x
+  drain env = do
+    cmds <- Ref.read env.outbox
+    Ref.write [] env.outbox
+    pure (Tea.batch cmds)

@@ -1,141 +1,215 @@
+-- | Keys as data. A key press arrives as a `Key` record: match on the fields
+-- | you care about and ignore the rest.
+-- |
+-- |     case event of
+-- |       KeyPress { code: Char 'c', ctrl: true } -> model /\ Tea.quit
+-- |       KeyPress { code: Up } -> model { count = model.count + 1 } /\ mempty
+-- |       KeyPress { keystroke: "shift+tab" } -> previous model
+-- |
+-- | `Binding`s pair keystrokes with help text, for `Bubbles.Help`.
 module Bubbletea.Key
-  ( Binding
+  ( Key
+  , KeyCode(..)
+  , key
+  , char
+  , ctrl
+  , alt
+  , shift
+  , is
+  , Binding
   , binding
-  , withHelp
-  , disabled
-  , enable
-  , disable
+  , matches
   , keys
   , help
-  , matches
-  , matchesAny
-  , Help
-  , Key(..)
-  , asKey
-  , fromKeys
+  , toRune
+  , fromRune
+  , keystrokeOf
   ) where
 
 import Prelude
 
-import Bubbletea (KeyMsg, Rune(..), keyBackspace, keyDelete, keyDown, keyEnd, keyEnter, keyEsc, keyF, keyHome, keyInsert, keyLeft, keyPgDown, keyPgUp, keyRight, keySpace, keyTab, keyUp)
-import Data.Array (any, elem, filter, mapMaybe)
-import Data.Enum (toEnum)
-import Data.Maybe (Maybe(..))
+import Data.Array (find, findMap)
+import Data.Char (fromCharCode, toCharCode)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.String.CodeUnits (singleton)
+import Data.Tuple.Nested (type (/\), (/\))
 
--- | A keypress binding: the set of triggers (Rune codepoints or printable
--- | `text`) that activate it, plus optional help text. Mirrors `key.Binding`
--- | from charmbracelet/bubbles but immutable — build new bindings via
--- | `withHelp` / `disable`.
-newtype Binding = Binding
-  { runes :: Array Rune
-  , texts :: Array String
-  , help :: Maybe Help
-  , disabled :: Boolean
+-- | A key press or release.
+-- |
+-- | - `code` is the key, `text` what it types (empty for keys like `Enter`).
+-- | - `keystroke` is how Bubble Tea spells it: `"a"`, `"ctrl+c"`, `"shift+tab"`.
+-- | - `repeat` is true while the key is held down (where the terminal says so).
+type Key =
+  { code :: KeyCode
+  , text :: String
+  , keystroke :: String
+  , ctrl :: Boolean
+  , alt :: Boolean
+  , shift :: Boolean
+  , meta :: Boolean
+  , super :: Boolean
+  , hyper :: Boolean
+  , repeat :: Boolean
   }
 
-type Help = { key :: String, desc :: String }
+data KeyCode
+  = Char Char
+  | Enter
+  | Tab
+  | Esc
+  | Space
+  | Backspace
+  | Delete
+  | Up
+  | Down
+  | Left
+  | Right
+  | Home
+  | End
+  | PgUp
+  | PgDown
+  | Insert
+  | F Int
+  | Other Int
 
-binding :: { runes :: Array Rune, texts :: Array String } -> Binding
-binding { runes, texts } = Binding
-  { runes, texts, help: Nothing, disabled: false }
+derive instance Eq KeyCode
+derive instance Ord KeyCode
 
-withHelp :: String -> String -> Binding -> Binding
-withHelp k d (Binding b) = Binding b { help = Just { key: k, desc: d } }
+instance Show KeyCode where
+  show = case _ of
+    Char c -> "(Char " <> show c <> ")"
+    F n -> "(F " <> show n <> ")"
+    Other n -> "(Other " <> show n <> ")"
+    code -> keystrokeOf code
 
-disabled :: Binding -> Boolean
-disabled (Binding b) = b.disabled
+-- | A plain key, as if pressed without modifiers.
+-- |
+-- |     Tea.Test.Press (key Enter)
+key :: KeyCode -> Key
+key code =
+  { code
+  , text: textOf code
+  , keystroke: keystrokeOf code
+  , ctrl: false
+  , alt: false
+  , shift: false
+  , meta: false
+  , super: false
+  , hyper: false
+  , repeat: false
+  }
+  where
+  textOf = case _ of
+    Char c -> singleton c
+    Space -> " "
+    _ -> ""
 
-disable :: Binding -> Binding
-disable (Binding b) = Binding b { disabled = true }
+-- | The key that types this character.
+char :: Char -> Key
+char = key <<< Char
 
-enable :: Binding -> Binding
-enable (Binding b) = Binding b { disabled = false }
+-- | `ctrl` held down with a character: `ctrl 'c'`.
+ctrl :: Char -> Key
+ctrl c = (key (Char c)) { text = "", keystroke = "ctrl+" <> singleton c, ctrl = true }
 
-keys :: Binding -> Array Rune
-keys (Binding b) = b.runes
+-- | `alt` held down with a key.
+alt :: KeyCode -> Key
+alt code = (key code) { text = "", keystroke = "alt+" <> keystrokeOf code, alt = true }
 
-help :: Binding -> Maybe Help
+-- | `shift` held down with a key, like `shift Tab`.
+shift :: KeyCode -> Key
+shift code = (key code) { keystroke = "shift+" <> keystrokeOf code, shift = true }
+
+-- | Whether the key is this code, pressed without `ctrl` or `alt`.
+is :: KeyCode -> Key -> Boolean
+is code pressed = pressed.code == code && not pressed.ctrl && not pressed.alt
+
+-- | Keystrokes with help text: what `Bubbles.Help` shows.
+-- |
+-- |     quit = binding [ "q", "ctrl+c" ] { key: "q", desc: "quit" }
+newtype Binding = Binding { keys :: Array String, help :: { key :: String, desc :: String } }
+
+binding :: Array String -> { key :: String, desc :: String } -> Binding
+binding keystrokes helpText = Binding { keys: keystrokes, help: helpText }
+
+matches :: Binding -> Key -> Boolean
+matches (Binding { keys: keystrokes }) pressed = find (_ == pressed.keystroke) keystrokes /= Nothing
+
+keys :: Binding -> Array String
+keys (Binding b) = b.keys
+
+help :: Binding -> { key :: String, desc :: String }
 help (Binding b) = b.help
 
-matches :: Binding -> KeyMsg -> Boolean
-matches (Binding b) k
-  | b.disabled = false
-  | otherwise = k.code `elem` b.runes || k.text `elem` b.texts
+-- | Bubble Tea's code for a key.
+toRune :: KeyCode -> Int
+toRune = case _ of
+  Char c -> toCharCode c
+  Other n -> n
+  code -> fromMaybe 0 (findMap (\(known /\ rune) -> if known == code then Just rune else Nothing) specialKeys)
 
-matchesAny :: Array Binding -> KeyMsg -> Boolean
-matchesAny bs k = any (flip matches k) bs
+-- | The key for Bubble Tea's code.
+fromRune :: Int -> KeyCode
+fromRune rune = case findMap (\(code /\ known) -> if known == rune then Just code else Nothing) specialKeys of
+  Just code -> code
+  Nothing | rune >= 0x21 && rune < 0x10000 -> maybe (Other rune) Char (fromCharCode rune)
+  Nothing -> Other rune
 
--- | A semantic key. Most code can pattern-match on this instead of comparing
--- | raw `Rune` codepoints. Use `asKey` to classify a `KeyMsg.code`; build a
--- | `Binding` from a list of these via `fromKeys`.
-data Key
-  = Char Char
-  | Enter | Tab | Esc | Space | Backspace | Delete
-  | Up | Down | Left | Right
-  | Home | End | PgUp | PgDown | Insert
-  | F Int
-  | Other Rune
+-- | How Bubble Tea spells a key without modifiers.
+keystrokeOf :: KeyCode -> String
+keystrokeOf = case _ of
+  Char c -> singleton c
+  Enter -> "enter"
+  Tab -> "tab"
+  Esc -> "esc"
+  Space -> "space"
+  Backspace -> "backspace"
+  Delete -> "delete"
+  Up -> "up"
+  Down -> "down"
+  Left -> "left"
+  Right -> "right"
+  Home -> "home"
+  End -> "end"
+  PgUp -> "pgup"
+  PgDown -> "pgdown"
+  Insert -> "insert"
+  F n -> "f" <> show n
+  Other n -> show n
 
-derive instance Eq Key
+specialKeys :: Array (KeyCode /\ Int)
+specialKeys =
+  [ Enter /\ keyEnter
+  , Tab /\ keyTab
+  , Esc /\ keyEsc
+  , Space /\ keySpace
+  , Backspace /\ keyBackspace
+  , Delete /\ keyDelete
+  , Up /\ keyUp
+  , Down /\ keyDown
+  , Left /\ keyLeft
+  , Right /\ keyRight
+  , Home /\ keyHome
+  , End /\ keyEnd
+  , PgUp /\ keyPgUp
+  , PgDown /\ keyPgDown
+  , Insert /\ keyInsert
+  ]
+    <> map (\n -> F n /\ (keyF1 + n - 1)) [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 ]
 
--- | Classify a raw `Rune` (the `code` field of a `KeyMsg`) into a `Key`.
-asKey :: Rune -> Key
-asKey r@(Rune n)
-  | r == keyEnter = Enter
-  | r == keyTab = Tab
-  | r == keyEsc = Esc
-  | r == keySpace = Space
-  | r == keyBackspace = Backspace
-  | r == keyDelete = Delete
-  | r == keyUp = Up
-  | r == keyDown = Down
-  | r == keyLeft = Left
-  | r == keyRight = Right
-  | r == keyHome = Home
-  | r == keyEnd = End
-  | r == keyPgUp = PgUp
-  | r == keyPgDown = PgDown
-  | r == keyInsert = Insert
-  | otherwise = case fIndex of
-      Just i -> F i
-      Nothing -> case toEnum n of
-        Just c | n >= 0x20 && n < 0x110000 -> Char c
-        _ -> Other r
-  where
-  fIndex = case filter (\i -> keyF i == r) (1 `range` 12) of
-    [i] -> Just i
-    _ -> Nothing
-  range a b = mapMaybe (\i -> if i >= a && i <= b then Just i else Nothing) [1,2,3,4,5,6,7,8,9,10,11,12]
-
--- | Build a binding from a list of semantic keys.
-fromKeys :: Array Key -> Binding
-fromKeys ks = Binding
-  { runes: mapMaybe keyRune ks
-  , texts: mapMaybe keyText ks
-  , help: Nothing
-  , disabled: false
-  }
-  where
-  keyRune = case _ of
-    Enter -> Just keyEnter
-    Tab -> Just keyTab
-    Esc -> Just keyEsc
-    Space -> Just keySpace
-    Backspace -> Just keyBackspace
-    Delete -> Just keyDelete
-    Up -> Just keyUp
-    Down -> Just keyDown
-    Left -> Just keyLeft
-    Right -> Just keyRight
-    Home -> Just keyHome
-    End -> Just keyEnd
-    PgUp -> Just keyPgUp
-    PgDown -> Just keyPgDown
-    Insert -> Just keyInsert
-    F n -> Just (keyF n)
-    Other r -> Just r
-    Char _ -> Nothing
-  keyText = case _ of
-    Char c -> Just (singleton c)
-    _ -> Nothing
+foreign import keyEnter :: Int
+foreign import keyTab :: Int
+foreign import keyEsc :: Int
+foreign import keySpace :: Int
+foreign import keyBackspace :: Int
+foreign import keyDelete :: Int
+foreign import keyUp :: Int
+foreign import keyDown :: Int
+foreign import keyLeft :: Int
+foreign import keyRight :: Int
+foreign import keyHome :: Int
+foreign import keyEnd :: Int
+foreign import keyPgUp :: Int
+foreign import keyPgDown :: Int
+foreign import keyInsert :: Int
+foreign import keyF1 :: Int

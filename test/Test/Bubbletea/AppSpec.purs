@@ -1,0 +1,69 @@
+module Test.Bubbletea.AppSpec (spec) where
+
+import Prelude
+
+import Bubbletea (App, Cmd, Event(..))
+import Bubbletea as Tea
+import Bubbletea.Key (KeyCode(..), ctrl, key)
+import Bubbletea.Test (Step(..))
+import Bubbletea.Test as Test
+import Data.String (Pattern(..), contains)
+import Data.Time.Duration (Milliseconds(..))
+import Data.Tuple.Nested (type (/\), (/\))
+import Test.Spec (Spec, describe, it)
+import Test.Spec.Assertions (shouldEqual, shouldSatisfy)
+
+type Model = { count :: Int, size :: { width :: Int, height :: Int }, log :: Array String }
+
+data Msg = Bump Int | Note String
+
+counter :: App Model Msg
+counter =
+  { init: { count: 0, size: { width: 0, height: 0 }, log: [] } /\ Tea.emit (Note "started")
+  , update
+  , view: \model -> Tea.view ("Count: " <> show model.count <> " in " <> show model.size.width <> "x" <> show model.size.height)
+  }
+  where
+  update :: Event Msg -> Model -> Model /\ Cmd Msg
+  update event model = case event of
+    KeyPress { code: Char 'c', ctrl: true } -> model /\ Tea.quit
+    KeyPress { code: Char 'q' } -> model /\ Tea.quit
+    KeyPress { code: Up } -> model { count = model.count + 1 } /\ mempty
+    KeyPress { code: Char 'l' } -> model /\ Tea.after (Milliseconds 20.0) (Bump 10)
+    KeyPress { code: Char 'm' } -> model /\ map Bump (Tea.emit 2 <> Tea.perform (pure 3))
+    Message (Bump n) -> model { count = model.count + n } /\ mempty
+    Message (Note text) -> model { log = model.log <> [ text ] } /\ mempty
+    Resize size -> model { size = size } /\ mempty
+    _ -> model /\ mempty
+
+spec :: Spec Unit
+spec = describe "Bubbletea" do
+  it "runs update for each key and shows the last frame" do
+    result <- Test.run [ Press (key Up), Press (key Up), Press (key Up) ] counter
+    result.model.count `shouldEqual` 3
+    result.frame `shouldSatisfy` contains (Pattern "Count: 3")
+
+  it "matches keys with modifiers by their record fields" do
+    result <- Test.run [ Press (key Up), Press (ctrl 'c'), Press (key Up) ] counter
+    result.quit `shouldEqual` true
+    result.model.count `shouldEqual` 1
+
+  it "sends the init command's message first" do
+    result <- Test.run [] counter
+    result.model.log `shouldEqual` [ "started" ]
+
+  it "tells update the window size" do
+    result <- Test.run [ ResizeTo { width: 100, height: 40 } ] counter
+    result.model.size `shouldEqual` { width: 100, height: 40 }
+
+  it "delivers messages from timers" do
+    result <- Test.run [ Press (key (Char 'l')), Wait (Milliseconds 60.0) ] counter
+    result.model.count `shouldEqual` 10
+
+  it "maps and batches commands" do
+    result <- Test.run [ Press (key (Char 'm')) ] counter
+    result.model.count `shouldEqual` 5
+
+  it "reports that the program kept running when nobody quit it" do
+    result <- Test.run [ Press (key Up) ] counter
+    result.quit `shouldEqual` false

@@ -1,367 +1,544 @@
+-- | Terminal UIs in the Elm architecture, on Bubble Tea.
+-- |
+-- |     main = Tea.run { init, update, view }
+-- |
+-- | Your model and your messages are ordinary PureScript types. `update` gets
+-- | an `Event`: one of your messages, or something the terminal did.
 module Bubbletea
-  ( Program
-  , Cmd
-  , Init
-  , Update
-  , View
-  , Step
-  , ViewSpec
-  , defaultView
-  , Cursor
-  , CursorShape(..)
-  , MouseMode(..)
-  , SystemMsg(..)
-  , KeyMsg
-  , Rune(..)
-  , Mods
-  , noMods
+  ( App
+  , run
+  , runAff
+  , Event(..)
+  , Size
   , MouseEvent
   , MouseAction(..)
   , MouseButton(..)
-  , ProgramOptions
-  , NewProgramArgs
-  , defaultOptions
-  , newProgram
-  , runProgram
-  , send
+
+  , Cmd
   , none
   , batch
   , sequence
+  , emit
+  , perform
+  , performAff
+  , after
+  , every
   , quit
   , interrupt
   , suspend
   , clearScreen
-  , execEffect
-  , execAsync
-  , execAff
-  , tick
-  , every
-  , println
-  , printf
-  , execProcess
   , requestWindowSize
-  , requestCursorPosition
+  , println
   , setClipboard
   , readClipboard
-  , setPrimaryClipboard
-  , readPrimaryClipboard
-  , keyEnter
-  , keyTab
-  , keyBackspace
-  , keyEsc
-  , keySpace
-  , keyDelete
-  , keyUp
-  , keyDown
-  , keyLeft
-  , keyRight
-  , keyHome
-  , keyEnd
-  , keyPgUp
-  , keyPgDown
-  , keyInsert
-  , keyF
+  , exec
+
+  , View
+  , view
+  , altScreen
+  , windowTitle
+  , background
+  , foreground
+  , MouseMode(..)
+  , mouse
+  , reportFocus
+  , cursor
+  , content
+
+  , NativeMsg
+  , NativeCmd
+  , fromNative
+  , toNative
+  , decode
+
+  , Program
+  , Running
+  , start
+  , startHeadless
+  , send
+  , sendEvent
+  , stop
+  , lastFrame
+  , stripAnsi
   ) where
 
 import Prelude
 
-import Data.Either (Either)
-import Data.Function.Uncurried (Fn1, Fn2, Fn3, runFn1, runFn2, runFn3)
-import Data.Maybe (Maybe(..))
-import Data.Time.Duration (Milliseconds)
-import Data.Tuple.Nested (type (/\))
+import Bubbletea.Key (Key)
+import Bubbletea.Key as Key
+import Data.Either (Either(..))
+import Data.Int.Bits ((.&.), (.|.))
+import Data.Array (findMap)
+import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Time.Duration (Milliseconds(..))
+import Data.Tuple (fst, snd)
+import Data.Tuple.Nested (type (/\), (/\))
+import Data.Newtype (un)
 import Effect (Effect)
-import Effect.Aff (Aff, launchAff_)
+import Effect.Aff (Aff, launchAff_, makeAff, nonCanceler)
 import Effect.Class (liftEffect)
-import Effect.Uncurried (EffectFn1, EffectFn2, runEffectFn1, runEffectFn2)
+import Effect.Exception (error)
+import Effect.Ref as Ref
+import Lipgloss (Color)
 
-foreign import data Program :: Type -> Type
-
-foreign import data Cmd :: Type -> Type
-
-foreign import mapCmdImpl :: forall a b. Fn2 (a -> b) (Cmd a) (Cmd b)
-foreign import applyCmdImpl :: forall a b. Fn2 (Cmd (a -> b)) (Cmd a) (Cmd b)
-foreign import pureCmdImpl :: forall a. Fn1 a (Cmd a)
-
-instance Functor Cmd where
-  map = runFn2 mapCmdImpl
-
-instance Apply Cmd where
-  apply = runFn2 applyCmdImpl
-
-instance Applicative Cmd where
-  pure = runFn1 pureCmdImpl
-
-type Init model msg = model /\ Cmd msg
-type Step model msg = model /\ Cmd msg
-type Update model msg = model -> Either SystemMsg msg -> Step model msg
-type View model = model -> ViewSpec
-
--- | Mirrors bubbletea v2 `tea.View`. The content + per-frame display state.
--- | Everything except `content` defaults sensibly via `defaultView`.
-type ViewSpec =
-  { content :: String
-  , altScreen :: Boolean
-  , windowTitle :: Maybe String
-  , cursor :: Maybe Cursor
-  , backgroundColor :: Maybe String
-  , foregroundColor :: Maybe String
-  , mouseMode :: MouseMode
-  , reportFocus :: Boolean
-  , disableBracketedPaste :: Boolean
-  , disableKeyEnhancements :: Boolean
-  , keyReleases :: Boolean
-  , uniformKeyLayout :: Boolean
+-- | A whole program: where it starts, how it reacts, what it shows.
+type App model msg =
+  { init :: model /\ Cmd msg
+  , update :: Event msg -> model -> model /\ Cmd msg
+  , view :: model -> View
   }
 
-defaultView :: String -> ViewSpec
-defaultView content =
-  { content
-  , altScreen: false
-  , windowTitle: Nothing
-  , cursor: Nothing
-  , backgroundColor: Nothing
-  , foregroundColor: Nothing
-  , mouseMode: MouseModeNone
-  , reportFocus: false
-  , disableBracketedPaste: false
-  , disableKeyEnhancements: false
-  , keyReleases: false
-  , uniformKeyLayout: false
-  }
+-- | Run the program until it quits.
+run :: forall model msg. App model msg -> Effect Unit
+run app = launchAff_ (void (runAff app))
 
-type Cursor =
-  { x :: Int
-  , y :: Int
-  , shape :: CursorShape
-  , blink :: Boolean
-  , color :: Maybe String
-  }
+-- | Run the program until it quits, and get its last model.
+runAff :: forall model msg. App model msg -> Aff model
+runAff app = makeAff \done -> do
+  current <- Ref.new (fst app.init)
+  _ <- start (programOf current)
+    { ended: Ref.read current >>= Right >>> done
+    , failed: error >>> Left >>> done
+    }
+  pure nonCanceler
+  where
+  programOf current =
+    { init: snd app.init
+    , update: \event -> do
+        model <- Ref.read current
+        let next /\ cmd = app.update event model
+        Ref.write next current
+        pure cmd
+    , view: app.view <$> Ref.read current
+    }
 
-data CursorShape = CursorBlock | CursorUnderline | CursorBar
+--------------------------------------------------------------------------------
+-- Events
+--------------------------------------------------------------------------------
 
-data MouseMode = MouseModeNone | MouseModeCellMotion | MouseModeAllMotion
-
-data SystemMsg
-  = KeyPress KeyMsg
-  | KeyRelease KeyMsg
-  | Resize { width :: Int, height :: Int }
+-- | What `update` reacts to: one of your messages, or the terminal.
+-- |
+-- | `Native` carries Bubble Tea's own messages, like a spinner's tick or a
+-- | cursor's blink. Hand every event you don't use to your components.
+data Event msg
+  = Message msg
+  | KeyPress Key
+  | KeyRelease Key
   | Mouse MouseEvent
+  | Resize Size
+  | Paste String
+  | Clipboard String
   | Focus
   | Blur
-  | Paste String
-  | CursorPosition { row :: Int, col :: Int }
-  | BackgroundColor String
-  | ForegroundColor String
-  | InterruptReceived
+  | Native NativeMsg
 
--- | A bubbletea key code. Most printable keys have `Rune` equal to their
--- | Unicode codepoint (e.g. `Rune 97` is 'a'). Special keys (arrows, function
--- | keys) use codepoints above `unicode.MaxRune` and won't round-trip through
--- | UTF-8 — compare them via the exported constants (`keyUp`, `keyEnter`, …).
-newtype Rune = Rune Int
-
-derive newtype instance Eq Rune
-derive newtype instance Ord Rune
-derive newtype instance Show Rune
-
-type KeyMsg =
-  { code :: Rune
-  , text :: String
-  , mod :: Mods
-  , baseCode :: Rune
-  , shiftedCode :: Rune
-  , isRepeat :: Boolean
-  }
-
-type Mods =
-  { shift :: Boolean
-  , alt :: Boolean
-  , ctrl :: Boolean
-  , meta :: Boolean
-  , hyper :: Boolean
-  , super :: Boolean
-  , capsLock :: Boolean
-  , numLock :: Boolean
-  , scrollLock :: Boolean
-  }
-
-noMods :: Mods
-noMods =
-  { shift: false, alt: false, ctrl: false, meta: false, hyper: false
-  , super: false, capsLock: false, numLock: false, scrollLock: false
-  }
+type Size = { width :: Int, height :: Int }
 
 type MouseEvent =
   { x :: Int
   , y :: Int
   , button :: MouseButton
   , action :: MouseAction
-  , mod :: Mods
+  , ctrl :: Boolean
+  , alt :: Boolean
+  , shift :: Boolean
   }
 
-data MouseAction = MousePress | MouseRelease | MouseMotion | MouseWheel
+data MouseAction = Click | Release | Wheel | Motion
+
+derive instance Eq MouseAction
 
 data MouseButton
-  = MouseLeft
-  | MouseMiddle
-  | MouseRight
-  | MouseBackward
-  | MouseForward
-  | MouseWheelUp
-  | MouseWheelDown
-  | MouseWheelLeft
-  | MouseWheelRight
-  | MouseNone
+  = NoButton
+  | LeftButton
+  | MiddleButton
+  | RightButton
+  | WheelUp
+  | WheelDown
+  | WheelLeft
+  | WheelRight
+  | BackButton
+  | ForwardButton
 
--- | Program-wide options. Per-frame display config (altScreen, mouse, colors)
--- | lives on `ViewSpec` instead.
-type ProgramOptions =
-  { fps :: Int
-  , withoutSignalHandler :: Boolean
-  , withoutCatchPanics :: Boolean
-  , withoutRenderer :: Boolean
+derive instance Eq MouseButton
+
+-- | A message from Bubble Tea, as it is.
+foreign import data NativeMsg :: Type
+
+-- | Read one of Bubble Tea's messages.
+decode :: forall msg. NativeMsg -> Event msg
+decode native = messageImpl (terminal unit) Message native
+  where
+  terminal _ = case kindImpl native of
+    2 -> KeyPress (keyOf native)
+    3 -> KeyRelease (keyOf native)
+    4 -> Mouse (mouseOf Click native)
+    5 -> Mouse (mouseOf Release native)
+    6 -> Mouse (mouseOf Wheel native)
+    7 -> Mouse (mouseOf Motion native)
+    8 -> Resize { width: widthImpl native, height: heightImpl native }
+    9 -> Paste (contentImpl native)
+    10 -> Focus
+    11 -> Blur
+    12 -> Clipboard (contentImpl native)
+    _ -> Native native
+
+-- | Bubble Tea's own message for an event, to hand to a Go component.
+-- | `Message`s have none.
+toNative :: forall msg. Event msg -> NativeMsg
+toNative = case _ of
+  KeyPress pressed -> keyPressNative (Key.toRune pressed.code) pressed.text (keyModifiers pressed) pressed.repeat
+  KeyRelease released -> keyReleaseNative (Key.toRune released.code) released.text (keyModifiers released)
+  Mouse event -> mouseNative (actionCode event.action) event.x event.y (buttonCode event.button) (mouseModifiers event)
+  Resize size -> resizeNative size.width size.height
+  Paste text -> pasteNative text
+  Clipboard text -> clipboardNative text
+  Focus -> focusNative
+  Blur -> blurNative
+  Message _ -> noNative
+  Native native -> native
+  where
+  actionCode = case _ of
+    Click -> 4
+    Release -> 5
+    Wheel -> 6
+    Motion -> 7
+
+keyOf :: NativeMsg -> Key
+keyOf native = do
+  let modifiers = keyModifiersImpl native
+  let code = Key.fromRune (keyCodeImpl native)
+  { code
+  , text: keyTextImpl native
+  , keystroke: keystrokeImpl native
+  , ctrl: has modCtrl modifiers
+  , alt: has modAlt modifiers
+  , shift: has modShift modifiers
+  , meta: has modMeta modifiers
+  , super: has modSuper modifiers
+  , hyper: has modHyper modifiers
+  , repeat: keyRepeatImpl native
   }
 
-defaultOptions :: ProgramOptions
-defaultOptions =
-  { fps: 60
-  , withoutSignalHandler: false
-  , withoutCatchPanics: false
-  , withoutRenderer: false
+keyModifiers :: Key -> Int
+keyModifiers pressed =
+  flag pressed.ctrl modCtrl
+    .|. flag pressed.alt modAlt
+    .|. flag pressed.shift modShift
+    .|. flag pressed.meta modMeta
+    .|. flag pressed.super modSuper
+    .|. flag pressed.hyper modHyper
+
+mouseOf :: MouseAction -> NativeMsg -> MouseEvent
+mouseOf action native = do
+  let modifiers = mouseModifiersImpl native
+  { x: mouseXImpl native
+  , y: mouseYImpl native
+  , button: buttonOf (mouseButtonImpl native)
+  , action
+  , ctrl: has modCtrl modifiers
+  , alt: has modAlt modifiers
+  , shift: has modShift modifiers
   }
 
-type NewProgramArgs model msg =
-  { init :: Init model msg
-  , update :: Update model msg
-  , view :: View model
-  , options :: ProgramOptions
-  }
+mouseModifiers :: MouseEvent -> Int
+mouseModifiers event = flag event.ctrl modCtrl .|. flag event.alt modAlt .|. flag event.shift modShift
 
-foreign import newProgramImpl
-  :: forall model msg. EffectFn1 (NewProgramArgs model msg) (Program msg)
+buttons :: Array (MouseButton /\ Int)
+buttons =
+  [ LeftButton /\ mouseLeft
+  , MiddleButton /\ mouseMiddle
+  , RightButton /\ mouseRight
+  , WheelUp /\ mouseWheelUp
+  , WheelDown /\ mouseWheelDown
+  , WheelLeft /\ mouseWheelLeft
+  , WheelRight /\ mouseWheelRight
+  , BackButton /\ mouseBackward
+  , ForwardButton /\ mouseForward
+  ]
 
-newProgram :: forall model msg. NewProgramArgs model msg -> Effect (Program msg)
-newProgram = runEffectFn1 newProgramImpl
+buttonOf :: Int -> MouseButton
+buttonOf code = fromMaybe NoButton (findMap (\(button /\ known) -> if known == code then Just button else Nothing) buttons)
 
-foreign import runProgramImpl :: forall msg. EffectFn1 (Program msg) (Either String Unit)
+buttonCode :: MouseButton -> Int
+buttonCode button = fromMaybe mouseNone (findMap (\(known /\ code) -> if known == button then Just code else Nothing) buttons)
 
-runProgram :: forall msg. Program msg -> Effect (Either String Unit)
-runProgram = runEffectFn1 runProgramImpl
+has :: Int -> Int -> Boolean
+has bit modifiers = modifiers .&. bit /= 0
 
-foreign import sendImpl :: forall msg. EffectFn2 (Program msg) msg Unit
+flag :: Boolean -> Int -> Int
+flag on bit = if on then bit else 0
 
-send :: forall msg. Program msg -> msg -> Effect Unit
-send = runEffectFn2 sendImpl
+foreign import kindImpl :: NativeMsg -> Int
+foreign import messageImpl :: forall msg r. r -> (msg -> r) -> NativeMsg -> r
+foreign import keyCodeImpl :: NativeMsg -> Int
+foreign import keyTextImpl :: NativeMsg -> String
+foreign import keystrokeImpl :: NativeMsg -> String
+foreign import keyModifiersImpl :: NativeMsg -> Int
+foreign import keyRepeatImpl :: NativeMsg -> Boolean
+foreign import mouseXImpl :: NativeMsg -> Int
+foreign import mouseYImpl :: NativeMsg -> Int
+foreign import mouseButtonImpl :: NativeMsg -> Int
+foreign import mouseModifiersImpl :: NativeMsg -> Int
+foreign import widthImpl :: NativeMsg -> Int
+foreign import heightImpl :: NativeMsg -> Int
+foreign import contentImpl :: NativeMsg -> String
 
+foreign import keyPressNative :: Int -> String -> Int -> Boolean -> NativeMsg
+foreign import keyReleaseNative :: Int -> String -> Int -> NativeMsg
+foreign import mouseNative :: Int -> Int -> Int -> Int -> Int -> NativeMsg
+foreign import resizeNative :: Int -> Int -> NativeMsg
+foreign import pasteNative :: String -> NativeMsg
+foreign import clipboardNative :: String -> NativeMsg
+foreign import focusNative :: NativeMsg
+foreign import blurNative :: NativeMsg
+foreign import noNative :: NativeMsg
+
+foreign import modShift :: Int
+foreign import modAlt :: Int
+foreign import modCtrl :: Int
+foreign import modMeta :: Int
+foreign import modHyper :: Int
+foreign import modSuper :: Int
+
+foreign import mouseNone :: Int
+foreign import mouseLeft :: Int
+foreign import mouseMiddle :: Int
+foreign import mouseRight :: Int
+foreign import mouseWheelUp :: Int
+foreign import mouseWheelDown :: Int
+foreign import mouseWheelLeft :: Int
+foreign import mouseWheelRight :: Int
+foreign import mouseBackward :: Int
+foreign import mouseForward :: Int
+
+--------------------------------------------------------------------------------
+-- Commands
+--------------------------------------------------------------------------------
+
+-- | Something for Bubble Tea to do, which may answer with a message. Combine
+-- | them with `<>`; `mempty` does nothing.
+foreign import data Cmd :: Type -> Type
+
+instance Functor Cmd where
+  map = mapCmd
+
+instance Semigroup (Cmd msg) where
+  append a b = batch [ a, b ]
+
+instance Monoid (Cmd msg) where
+  mempty = none
+
+foreign import mapCmd :: forall a b. (a -> b) -> Cmd a -> Cmd b
+
+-- | Does nothing.
 foreign import none :: forall msg. Cmd msg
 
-foreign import batchImpl :: forall msg. Fn1 (Array (Cmd msg)) (Cmd msg)
-
+-- | All at once.
 batch :: forall msg. Array (Cmd msg) -> Cmd msg
-batch = runFn1 batchImpl
+batch = batchImpl
 
-foreign import sequenceImpl :: forall msg. Fn1 (Array (Cmd msg)) (Cmd msg)
-
+-- | One after the other.
 sequence :: forall msg. Array (Cmd msg) -> Cmd msg
-sequence = runFn1 sequenceImpl
+sequence = sequenceImpl
+
+foreign import batchImpl :: forall msg. Array (Cmd msg) -> Cmd msg
+foreign import sequenceImpl :: forall msg. Array (Cmd msg) -> Cmd msg
+
+-- | Send yourself a message.
+foreign import emit :: forall msg. msg -> Cmd msg
+
+-- | Run an effect off the UI and send its result.
+foreign import perform :: forall msg. Effect msg -> Cmd msg
+
+-- | Run an `Aff` and send its result. Catch its errors yourself: one that
+-- | escapes ends the program.
+performAff :: forall msg. Aff msg -> Cmd msg
+performAff aff = performAsync \answer -> launchAff_ do
+  msg <- aff
+  answer msg # liftEffect
+
+foreign import performAsync :: forall msg. ((msg -> Effect Unit) -> Effect Unit) -> Cmd msg
+
+-- | Send the message after a while.
+after :: forall msg. Milliseconds -> msg -> Cmd msg
+after duration = afterImpl (un Milliseconds duration)
+
+-- | Send the message at the next full interval of the clock, like every
+-- | second on the second. Ask again to keep it going.
+every :: forall msg. Milliseconds -> msg -> Cmd msg
+every duration = everyImpl (un Milliseconds duration)
+
+foreign import afterImpl :: forall msg. Number -> msg -> Cmd msg
+foreign import everyImpl :: forall msg. Number -> msg -> Cmd msg
 
 foreign import quit :: forall msg. Cmd msg
-foreign import interrupt :: forall msg. Cmd msg
-foreign import suspend :: forall msg. Cmd msg
-foreign import clearScreen :: forall msg. Cmd msg
-foreign import requestWindowSize :: forall msg. Cmd msg
-foreign import requestCursorPosition :: forall msg. Cmd msg
-foreign import readClipboard :: forall msg. Cmd msg
-foreign import readPrimaryClipboard :: forall msg. Cmd msg
 
-foreign import setClipboardImpl :: forall msg. Fn1 String (Cmd msg)
+-- | Like ctrl+c: quit, and `run` fails.
+foreign import interrupt :: forall msg. Cmd msg
+
+-- | Like ctrl+z: hand the terminal back until the user resumes the program.
+foreign import suspend :: forall msg. Cmd msg
+
+foreign import clearScreen :: forall msg. Cmd msg
+
+-- | Ask for a `Resize` with the terminal's size.
+foreign import requestWindowSize :: forall msg. Cmd msg
+
+-- | Ask for a `Clipboard` event with the clipboard's text.
+foreign import readClipboard :: forall msg. Cmd msg
+
+-- | Print a line above the program, where it stays after the program ends.
+println :: forall msg. String -> Cmd msg
+println = printlnImpl
+
+foreign import printlnImpl :: forall msg. String -> Cmd msg
 
 setClipboard :: forall msg. String -> Cmd msg
-setClipboard = runFn1 setClipboardImpl
+setClipboard = setClipboardImpl
 
-foreign import setPrimaryClipboardImpl :: forall msg. Fn1 String (Cmd msg)
+foreign import setClipboardImpl :: forall msg. String -> Cmd msg
 
-setPrimaryClipboard :: forall msg. String -> Cmd msg
-setPrimaryClipboard = runFn1 setPrimaryClipboardImpl
+-- | Hand the terminal to another program, like `$EDITOR`, and get a message
+-- | once it exits: `Nothing`, or what went wrong.
+-- |
+-- |     Tea.exec "vim" [ "notes.md" ] EditorClosed
+exec :: forall msg. String -> Array String -> (Maybe String -> msg) -> Cmd msg
+exec program arguments finished = execImpl program arguments (Just >>> finished) (finished Nothing)
 
-foreign import execEffectImpl :: forall msg. Fn1 (Effect msg) (Cmd msg)
+foreign import execImpl :: forall msg. String -> Array String -> (String -> msg) -> msg -> Cmd msg
 
-execEffect :: forall msg. Effect msg -> Cmd msg
-execEffect = runFn1 execEffectImpl
+-- | Bubble Tea's own command, for Go components.
+foreign import data NativeCmd :: Type
 
-foreign import execAsyncImpl
-  :: forall msg. Fn1 ((msg -> Effect Unit) -> Effect Unit) (Cmd msg)
+-- | A Go component's command. Its messages arrive as `Native` events.
+foreign import fromNative :: forall msg. NativeCmd -> Cmd msg
 
--- | Build a `Cmd` from a callback-style async operation. The supplied function
--- | receives a `resolve` continuation and is run on a Bubble Tea worker
--- | goroutine — it must call `resolve` exactly once when the result is ready.
-execAsync :: forall msg. ((msg -> Effect Unit) -> Effect Unit) -> Cmd msg
-execAsync = runFn1 execAsyncImpl
+--------------------------------------------------------------------------------
+-- Views
+--------------------------------------------------------------------------------
 
--- | Build a `Cmd` from an `Aff` action. Errors crash the worker goroutine;
--- | handle them in the `Aff` itself if you want them surfaced as messages.
-execAff :: forall msg. Aff msg -> Cmd msg
-execAff aff = execAsync \resolve ->
-  launchAff_ do
-    msg <- aff
-    resolve msg # liftEffect
+-- | A frame: the text on screen and how the terminal should show it.
+-- |
+-- |     Tea.view "hello" # Tea.altScreen # Tea.windowTitle "hello"
+foreign import data View :: Type
 
-foreign import tickImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
+view :: String -> View
+view = viewImpl
 
-tick :: forall msg. Milliseconds -> Effect msg -> Cmd msg
-tick = runFn2 tickImpl
+foreign import viewImpl :: String -> View
 
-foreign import everyImpl :: forall msg. Fn2 Milliseconds (Effect msg) (Cmd msg)
+-- | Take over the whole terminal; it comes back when the program ends.
+foreign import altScreen :: View -> View
 
-every :: forall msg. Milliseconds -> Effect msg -> Cmd msg
-every = runFn2 everyImpl
+windowTitle :: String -> View -> View
+windowTitle = windowTitleImpl
 
-foreign import printlnImpl :: forall msg. Fn1 String (Cmd msg)
+foreign import windowTitleImpl :: String -> View -> View
 
--- | Print a line above the alt-screen viewport (scrolled history). Useful for
--- | logging without breaking the live view.
-println :: forall msg. String -> Cmd msg
-println = runFn1 printlnImpl
+-- | The terminal's background color while the program runs.
+background :: Color -> View -> View
+background = backgroundImpl
 
-foreign import printfImpl :: forall msg. Fn2 String (Array String) (Cmd msg)
+foreign import backgroundImpl :: Color -> View -> View
 
--- | `printf template args` — Go-style format string interpolated with the
--- | given string arguments, then printed above the viewport.
-printf :: forall msg. String -> Array String -> Cmd msg
-printf = runFn2 printfImpl
+-- | The terminal's text color while the program runs.
+foreground :: Color -> View -> View
+foreground = foregroundImpl
 
-foreign import execProcessImpl
+foreign import foregroundImpl :: Color -> View -> View
+
+-- | `CellMotion` reports clicks, the wheel and drags; `AllMotion` every move.
+data MouseMode = CellMotion | AllMotion
+
+-- | Get `Mouse` events.
+mouse :: MouseMode -> View -> View
+mouse mode = mouseModeImpl case mode of
+  CellMotion -> 1
+  AllMotion -> 2
+
+foreign import mouseModeImpl :: Int -> View -> View
+
+-- | Get `Focus` and `Blur` events.
+foreign import reportFocus :: View -> View
+
+-- | Show the cursor at a column and row.
+cursor :: { x :: Int, y :: Int } -> View -> View
+cursor { x, y } = cursorImpl x y
+
+foreign import cursorImpl :: Int -> Int -> View -> View
+
+-- | The text of a frame.
+content :: View -> String
+content = viewContentImpl
+
+foreign import viewContentImpl :: View -> String
+
+--------------------------------------------------------------------------------
+-- Programs, for when `run` isn't enough
+--------------------------------------------------------------------------------
+
+-- | A program that keeps its state itself, the way `Bubbletea.Hooks` does.
+type Program msg =
+  { init :: Cmd msg
+  , update :: Event msg -> Effect (Cmd msg)
+  , view :: Effect View
+  }
+
+-- | A program that's running.
+foreign import data Running :: Type
+
+type Finished = { ended :: Effect Unit, failed :: String -> Effect Unit }
+
+-- | Start the program in the terminal. `ended` or `failed` runs once it stops.
+start :: forall msg. Program msg -> Finished -> Effect Running
+start = startWith { width: 0, height: 0 }
+
+-- | Start the program without a terminal: it reads no input and draws
+-- | nothing, as if in a window of the given size. Drive it with `sendEvent`.
+startHeadless :: forall msg. Size -> Program msg -> Finished -> Effect Running
+startHeadless = startWith
+
+startWith :: forall msg. Size -> Program msg -> Finished -> Effect Running
+startWith size program finished =
+  startImpl size.width size.height program.init update program.view finished.ended finished.failed
+  where
+  update native = program.update (decode native)
+
+foreign import startImpl
   :: forall msg
-   . Fn3 String (Array String) (Maybe String -> Effect msg) (Cmd msg)
-
--- | Suspend Bubble Tea, shell out to the given command (e.g. `$EDITOR`),
--- | then resume. The callback receives `Nothing` on success or `Just err` on
--- | failure, and the resulting `msg` is dispatched once the child exits.
-execProcess
-  :: forall msg
-   . { command :: String, args :: Array String }
-  -> (Maybe String -> Effect msg)
+   . Int
+  -> Int
   -> Cmd msg
-execProcess { command, args } k = runFn3 execProcessImpl command args k
+  -> (NativeMsg -> Effect (Cmd msg))
+  -> Effect View
+  -> Effect Unit
+  -> (String -> Effect Unit)
+  -> Effect Running
 
-foreign import keyEnter :: Rune
-foreign import keyTab :: Rune
-foreign import keyBackspace :: Rune
-foreign import keyEsc :: Rune
-foreign import keySpace :: Rune
-foreign import keyDelete :: Rune
-foreign import keyUp :: Rune
-foreign import keyDown :: Rune
-foreign import keyLeft :: Rune
-foreign import keyRight :: Rune
-foreign import keyHome :: Rune
-foreign import keyEnd :: Rune
-foreign import keyPgUp :: Rune
-foreign import keyPgDown :: Rune
-foreign import keyInsert :: Rune
+-- | Send a running program one of its messages.
+send :: forall msg. Running -> msg -> Effect Unit
+send = sendImpl
 
-foreign import keyFImpl :: Fn1 Int Rune
+foreign import sendImpl :: forall msg. Running -> msg -> Effect Unit
 
-keyF :: Int -> Rune
-keyF = runFn1 keyFImpl
+-- | Send a running program a key press, a resize, or any other event.
+sendEvent :: forall msg. Running -> Event msg -> Effect Unit
+sendEvent running event = sendNativeImpl running (toNative event)
+
+foreign import sendNativeImpl :: Running -> NativeMsg -> Effect Unit
+
+-- | Ask a running program to quit.
+stop :: Running -> Effect Unit
+stop = stopImpl
+
+foreign import stopImpl :: Running -> Effect Unit
+
+-- | The last frame the program showed.
+lastFrame :: Running -> Effect String
+lastFrame = lastFrameImpl
+
+foreign import lastFrameImpl :: Running -> Effect String
+
+-- | Text without its colors and styles.
+foreign import stripAnsi :: String -> String
