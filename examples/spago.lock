@@ -5,11 +5,16 @@
         "path": "./",
         "core": {
           "dependencies": [
+            "aff",
             "arrays",
+            "bubbles",
             "bubbletea",
             "effect",
+            "harmonica",
+            "integers",
             "lipgloss",
             "maybe",
+            "numbers",
             "prelude",
             "strings",
             "tuples"
@@ -616,8 +621,14 @@
       }
     },
     "extra_packages": {
+      "bubbles": {
+        "path": "../../purescript-bubbles"
+      },
       "bubbletea": {
         "path": ".."
+      },
+      "harmonica": {
+        "path": "../../purescript-harmonica"
       },
       "lipgloss": {
         "path": "../../purescript-lipgloss"
@@ -698,6 +709,20 @@
       "dependencies": [
         "const",
         "either",
+        "newtype",
+        "prelude",
+        "tuples"
+      ]
+    },
+    "bubbles": {
+      "type": "local",
+      "path": "../../purescript-bubbles",
+      "dependencies": [
+        "arrays",
+        "bubbletea",
+        "datetime",
+        "lipgloss",
+        "maybe",
         "newtype",
         "prelude",
         "tuples"
@@ -953,6 +978,13 @@
         "tailrec",
         "tuples",
         "unfoldable"
+      ]
+    },
+    "harmonica": {
+      "type": "local",
+      "path": "../../purescript-harmonica",
+      "dependencies": [
+        "prelude"
       ]
     },
     "identity": {

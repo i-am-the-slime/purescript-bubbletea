@@ -2,9 +2,14 @@ package:
   name: bubbletea-examples
   dependencies:
     - arrays
+    - bubbles
     - bubbletea
+    - aff
     - effect
+    - harmonica
+    - integers
     - lipgloss
+    - numbers
     - maybe
     - prelude
     - strings
@@ -20,5 +25,9 @@ workspace:
   extraPackages:
     bubbletea:
       path: ..
+    bubbles:
+      path: ../../purescript-bubbles
+    harmonica:
+      path: ../../purescript-harmonica
     lipgloss:
       path: ../../purescript-lipgloss
