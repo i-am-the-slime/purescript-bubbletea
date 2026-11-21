@@ -183,6 +183,12 @@ decode native = messageImpl (terminal unit) Message native
     12 -> Clipboard (contentImpl native)
     _ -> Native native
 
+foreign import kindImpl :: NativeMsg -> Int
+foreign import messageImpl :: forall msg r. r -> (msg -> r) -> NativeMsg -> r
+foreign import widthImpl :: NativeMsg -> Int
+foreign import heightImpl :: NativeMsg -> Int
+foreign import contentImpl :: NativeMsg -> String
+
 -- | Bubble Tea's own message for an event, to hand to a Go component.
 -- | `Message`s have none.
 toNative :: forall msg. Event msg -> NativeMsg
@@ -204,6 +210,16 @@ toNative = case _ of
     Wheel -> 6
     Motion -> 7
 
+foreign import keyPressNative :: Int -> String -> Int -> Boolean -> NativeMsg
+foreign import keyReleaseNative :: Int -> String -> Int -> NativeMsg
+foreign import mouseNative :: Int -> Int -> Int -> Int -> Int -> NativeMsg
+foreign import resizeNative :: Int -> Int -> NativeMsg
+foreign import pasteNative :: String -> NativeMsg
+foreign import clipboardNative :: String -> NativeMsg
+foreign import focusNative :: NativeMsg
+foreign import blurNative :: NativeMsg
+foreign import noNative :: NativeMsg
+
 keyOf :: NativeMsg -> Key
 keyOf native = do
   let modifiers = keyModifiersImpl native
@@ -219,6 +235,18 @@ keyOf native = do
   , hyper: has modHyper modifiers
   , repeat: keyRepeatImpl native
   }
+
+foreign import keyCodeImpl :: NativeMsg -> Int
+foreign import keyTextImpl :: NativeMsg -> String
+foreign import keystrokeImpl :: NativeMsg -> String
+foreign import keyModifiersImpl :: NativeMsg -> Int
+foreign import keyRepeatImpl :: NativeMsg -> Boolean
+foreign import modShift :: Int
+foreign import modAlt :: Int
+foreign import modCtrl :: Int
+foreign import modMeta :: Int
+foreign import modHyper :: Int
+foreign import modSuper :: Int
 
 keyModifiers :: Key -> Int
 keyModifiers pressed =
@@ -241,6 +269,11 @@ mouseOf action native = do
   , shift: has modShift modifiers
   }
 
+foreign import mouseXImpl :: NativeMsg -> Int
+foreign import mouseYImpl :: NativeMsg -> Int
+foreign import mouseButtonImpl :: NativeMsg -> Int
+foreign import mouseModifiersImpl :: NativeMsg -> Int
+
 mouseModifiers :: MouseEvent -> Int
 mouseModifiers event = flag event.ctrl modCtrl .|. flag event.alt modAlt .|. flag event.shift modShift
 
@@ -257,51 +290,6 @@ buttons =
   , ForwardButton /\ mouseForward
   ]
 
-buttonOf :: Int -> MouseButton
-buttonOf code = fromMaybe NoButton (findMap (\(button /\ known) -> if known == code then Just button else Nothing) buttons)
-
-buttonCode :: MouseButton -> Int
-buttonCode button = fromMaybe mouseNone (findMap (\(known /\ code) -> if known == button then Just code else Nothing) buttons)
-
-has :: Int -> Int -> Boolean
-has bit modifiers = modifiers .&. bit /= 0
-
-flag :: Boolean -> Int -> Int
-flag on bit = if on then bit else 0
-
-foreign import kindImpl :: NativeMsg -> Int
-foreign import messageImpl :: forall msg r. r -> (msg -> r) -> NativeMsg -> r
-foreign import keyCodeImpl :: NativeMsg -> Int
-foreign import keyTextImpl :: NativeMsg -> String
-foreign import keystrokeImpl :: NativeMsg -> String
-foreign import keyModifiersImpl :: NativeMsg -> Int
-foreign import keyRepeatImpl :: NativeMsg -> Boolean
-foreign import mouseXImpl :: NativeMsg -> Int
-foreign import mouseYImpl :: NativeMsg -> Int
-foreign import mouseButtonImpl :: NativeMsg -> Int
-foreign import mouseModifiersImpl :: NativeMsg -> Int
-foreign import widthImpl :: NativeMsg -> Int
-foreign import heightImpl :: NativeMsg -> Int
-foreign import contentImpl :: NativeMsg -> String
-
-foreign import keyPressNative :: Int -> String -> Int -> Boolean -> NativeMsg
-foreign import keyReleaseNative :: Int -> String -> Int -> NativeMsg
-foreign import mouseNative :: Int -> Int -> Int -> Int -> Int -> NativeMsg
-foreign import resizeNative :: Int -> Int -> NativeMsg
-foreign import pasteNative :: String -> NativeMsg
-foreign import clipboardNative :: String -> NativeMsg
-foreign import focusNative :: NativeMsg
-foreign import blurNative :: NativeMsg
-foreign import noNative :: NativeMsg
-
-foreign import modShift :: Int
-foreign import modAlt :: Int
-foreign import modCtrl :: Int
-foreign import modMeta :: Int
-foreign import modHyper :: Int
-foreign import modSuper :: Int
-
-foreign import mouseNone :: Int
 foreign import mouseLeft :: Int
 foreign import mouseMiddle :: Int
 foreign import mouseRight :: Int
@@ -311,6 +299,20 @@ foreign import mouseWheelLeft :: Int
 foreign import mouseWheelRight :: Int
 foreign import mouseBackward :: Int
 foreign import mouseForward :: Int
+
+buttonOf :: Int -> MouseButton
+buttonOf code = fromMaybe NoButton (findMap (\(button /\ known) -> if known == code then Just button else Nothing) buttons)
+
+buttonCode :: MouseButton -> Int
+buttonCode button = fromMaybe mouseNone (findMap (\(known /\ code) -> if known == button then Just code else Nothing) buttons)
+
+foreign import mouseNone :: Int
+
+has :: Int -> Int -> Boolean
+has bit modifiers = modifiers .&. bit /= 0
+
+flag :: Boolean -> Int -> Int
+flag on bit = if on then bit else 0
 
 --------------------------------------------------------------------------------
 -- Commands
@@ -323,13 +325,13 @@ foreign import data Cmd :: Type -> Type
 instance Functor Cmd where
   map = mapCmd
 
+foreign import mapCmd :: forall a b. (a -> b) -> Cmd a -> Cmd b
+
 instance Semigroup (Cmd msg) where
   append a b = batch [ a, b ]
 
 instance Monoid (Cmd msg) where
   mempty = none
-
-foreign import mapCmd :: forall a b. (a -> b) -> Cmd a -> Cmd b
 
 -- | Does nothing.
 foreign import none :: forall msg. Cmd msg
@@ -338,11 +340,12 @@ foreign import none :: forall msg. Cmd msg
 batch :: forall msg. Array (Cmd msg) -> Cmd msg
 batch = batchImpl
 
+foreign import batchImpl :: forall msg. Array (Cmd msg) -> Cmd msg
+
 -- | One after the other.
 sequence :: forall msg. Array (Cmd msg) -> Cmd msg
 sequence = sequenceImpl
 
-foreign import batchImpl :: forall msg. Array (Cmd msg) -> Cmd msg
 foreign import sequenceImpl :: forall msg. Array (Cmd msg) -> Cmd msg
 
 -- | Send yourself a message.
@@ -364,12 +367,13 @@ foreign import performAsync :: forall msg. ((msg -> Effect Unit) -> Effect Unit)
 after :: forall msg. Milliseconds -> msg -> Cmd msg
 after duration = afterImpl (un Milliseconds duration)
 
+foreign import afterImpl :: forall msg. Number -> msg -> Cmd msg
+
 -- | Send the message at the next full interval of the clock, like every
 -- | second on the second. Ask again to keep it going.
 every :: forall msg. Milliseconds -> msg -> Cmd msg
 every duration = everyImpl (un Milliseconds duration)
 
-foreign import afterImpl :: forall msg. Number -> msg -> Cmd msg
 foreign import everyImpl :: forall msg. Number -> msg -> Cmd msg
 
 foreign import quit :: forall msg. Cmd msg
@@ -415,8 +419,9 @@ foreign import data NativeCmd :: Type
 fromNative :: forall msg. NativeCmd -> Cmd msg
 fromNative = fromNativeImpl []
 
--- The empty array only fixes `msg` for Go, which can't infer it from the result.
 foreign import fromNativeImpl :: forall msg. Array msg -> NativeCmd -> Cmd msg
+
+-- The empty array only fixes `msg` for Go, which can't infer it from the result.
 
 --------------------------------------------------------------------------------
 -- Views
