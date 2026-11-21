@@ -6,7 +6,7 @@ import Bubbletea (App, Cmd, Event(..))
 import Bubbletea as Tea
 import Bubbletea.Key (KeyCode(..), ctrl, key)
 import Bubbletea.Testing (Step(..))
-import Bubbletea.Testing as Test
+import Bubbletea.Testing as Testing
 import Data.String (Pattern(..), contains)
 import Data.Time.Duration (Milliseconds(..))
 import Data.Tuple.Nested (type (/\), (/\))
@@ -39,31 +39,31 @@ counter =
 spec :: Spec Unit
 spec = describe "Bubbletea" do
   it "runs update for each key and shows the last frame" do
-    result <- Test.run [ Press (key Up), Press (key Up), Press (key Up) ] counter
+    result <- Testing.run [ Press (key Up), Press (key Up), Press (key Up) ] counter
     result.model.count `shouldEqual` 3
     result.frame `shouldSatisfy` contains (Pattern "Count: 3")
 
   it "matches keys with modifiers by their record fields" do
-    result <- Test.run [ Press (key Up), Press (ctrl 'c'), Press (key Up) ] counter
+    result <- Testing.run [ Press (key Up), Press (ctrl 'c'), Press (key Up) ] counter
     result.quit `shouldEqual` true
     result.model.count `shouldEqual` 1
 
   it "sends the init command's message first" do
-    result <- Test.run [] counter
+    result <- Testing.run [] counter
     result.model.log `shouldEqual` [ "started" ]
 
   it "tells update the window size" do
-    result <- Test.run [ ResizeTo { width: 100, height: 40 } ] counter
+    result <- Testing.run [ ResizeTo { width: 100, height: 40 } ] counter
     result.model.size `shouldEqual` { width: 100, height: 40 }
 
   it "delivers messages from timers" do
-    result <- Test.run [ Press (key (Char 'l')), Wait (Milliseconds 60.0) ] counter
+    result <- Testing.run [ Press (key (Char 'l')), Wait (Milliseconds 60.0) ] counter
     result.model.count `shouldEqual` 10
 
   it "maps and batches commands" do
-    result <- Test.run [ Press (key (Char 'm')) ] counter
+    result <- Testing.run [ Press (key (Char 'm')) ] counter
     result.model.count `shouldEqual` 5
 
   it "reports that the program kept running when nobody quit it" do
-    result <- Test.run [ Press (key Up) ] counter
+    result <- Testing.run [ Press (key Up) ] counter
     result.quit `shouldEqual` false

@@ -21,9 +21,4 @@ counter = do
 
   render do
     n <- get count
-    pure $ Tea.view $
-      "Counter: " <> show n <> "\n\n"
-        <> "  ↑/k  increment\n"
-        <> "  ↓/j  decrement\n"
-        <> "  r    reset\n"
-        <> "  q    quit\n"
+    pure (Tea.view ("Counter: " <> show n))

@@ -21,20 +21,12 @@ app = { init: { count: 0 } /\ mempty, update, view }
 update :: Event Msg -> Model -> Model /\ Cmd Msg
 update event model = case event of
   KeyPress { code: Char 'q' } -> model /\ Tea.quit
-  KeyPress { code: Esc } -> model /\ Tea.quit
   KeyPress { code: Char 'c', ctrl: true } -> model /\ Tea.quit
   KeyPress { code: Up } -> model { count = model.count + 1 } /\ mempty
-  KeyPress { code: Char 'k' } -> model { count = model.count + 1 } /\ mempty
   KeyPress { code: Down } -> model { count = model.count - 1 } /\ mempty
-  KeyPress { code: Char 'j' } -> model { count = model.count - 1 } /\ mempty
   KeyPress { code: Char 'r' } -> model /\ Tea.emit Reset
   Message Reset -> { count: 0 } /\ mempty
   _ -> model /\ mempty
 
 view :: Model -> Tea.View
-view model = Tea.view $
-  "Counter: " <> show model.count <> "\n\n"
-    <> "  ↑/k  increment\n"
-    <> "  ↓/j  decrement\n"
-    <> "  r    reset\n"
-    <> "  q    quit\n"
+view model = Tea.view ("Counter: " <> show model.count <> "\n\n  ↑/↓ count · r reset · q quit\n")

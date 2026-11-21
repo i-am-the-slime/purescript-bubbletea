@@ -4,7 +4,7 @@ import Prelude
 
 import Bubbletea.Key (KeyCode(..), key)
 import Bubbletea.Testing (Step(..))
-import Bubbletea.Testing as Test
+import Bubbletea.Testing as Testing
 import Counter as Counter
 import CrushMockup as CrushMockup
 import Deploy (Status(..))
@@ -36,68 +36,68 @@ main = launchAff_ do
 
 specs :: Spec Unit
 specs = describe "examples" do
-  it "Counter counts and quits" do
-    result <- Test.run [ Type "kkk", Press (key Down), Type "q" ] Counter.app
+  it "counts and quits" do
+    result <- Testing.run [ Press (key Up), Press (key Up), Press (key Up), Press (key Down), Type "q" ] Counter.app
     result.model.count `shouldEqual` 2
     result.frame `shouldSatisfy` contains (Pattern "Counter: 2")
     result.quit `shouldEqual` true
 
   it "Counter resets through a message" do
-    result <- Test.run [ Type "kkr" ] Counter.app
+    result <- Testing.run [ Press (key Up), Type "r" ] Counter.app
     result.model.count `shouldEqual` 0
 
   it "HooksCounter counts and quits" do
-    result <- Test.runComponent [ Press (key Up), Type "kk", Press (key Down), Type "q" ] HooksCounter.counter
+    result <- Testing.runComponent [ Press (key Up), Type "kk", Press (key Down), Type "q" ] HooksCounter.counter
     result.frame `shouldSatisfy` contains (Pattern "Counter: 2")
     result.quit `shouldEqual` true
 
   it "CrushMockup opens the models dialog and moves the selection" do
-    result <- Test.runComponent [ ResizeTo { width: 120, height: 32 }, Type "m", Type "jj" ] CrushMockup.app
+    result <- Testing.runComponent [ ResizeTo { width: 120, height: 32 }, Type "m", Type "jj" ] CrushMockup.app
     result.frame `shouldSatisfy` contains (Pattern "Models")
     result.frame `shouldSatisfy` contains (Pattern "◆ gpt-5")
     result.quit `shouldEqual` false
 
   it "CrushMockup closes the dialog on enter and quits on q" do
-    result <- Test.runComponent [ ResizeTo { width: 120, height: 32 }, Type "m", Press (key Enter), Type "q" ] CrushMockup.app
+    result <- Testing.runComponent [ ResizeTo { width: 120, height: 32 }, Type "m", Press (key Enter), Type "q" ] CrushMockup.app
     result.frame `shouldSatisfy` (not <<< contains (Pattern "↑/↓ navigate"))
     result.quit `shouldEqual` true
 
   it "MarkgrafStatic draws the diagram in the middle of the screen" do
-    result <- Test.runComponent [ ResizeTo { width: 100, height: 20 } ] MarkgrafStatic.app
+    result <- Testing.runComponent [ ResizeTo { width: 100, height: 20 } ] MarkgrafStatic.app
     result.frame `shouldSatisfy` contains (Pattern "Client")
     result.frame `shouldSatisfy` contains (Pattern "Database")
     result.frame `shouldSatisfy` contains (Pattern "GET /user/42")
 
   it "Todo adds an item without the keys leaking into the list" do
-    result <- Test.runComponent [ Type "a", Type "Buy quinces", Press (key Enter) ] Todo.app
+    result <- Testing.runComponent [ Type "a", Type "Buy quinces", Press (key Enter) ] Todo.app
     result.frame `shouldSatisfy` contains (Pattern "[ ] Buy quinces")
     result.frame `shouldSatisfy` contains (Pattern "1 of 4 done")
     result.quit `shouldEqual` false
 
   it "Todo toggles, deletes and clears" do
-    result <- Test.runComponent [ Type "jx", Type "j", Type "d", Type "c" ] Todo.app
+    result <- Testing.runComponent [ Type "jx", Type "j", Type "d", Type "c" ] Todo.app
     result.frame `shouldSatisfy` (not <<< contains (Pattern "Write the README"))
     result.frame `shouldSatisfy` (not <<< contains (Pattern "Ship it"))
     result.frame `shouldSatisfy` contains (Pattern "Nothing to do")
 
   it "Todo cancels adding with esc and quits with q" do
-    result <- Test.runComponent [ Type "a", Type "nope", Press (key Esc), Type "q" ] Todo.app
+    result <- Testing.runComponent [ Type "a", Type "nope", Press (key Esc), Type "q" ] Todo.app
     result.frame `shouldSatisfy` (not <<< contains (Pattern "nope"))
     result.quit `shouldEqual` true
 
   it "Deploy runs its tasks one after another and fills the bar" do
-    result <- Test.run [ Wait (Milliseconds 3200.0) ] Deploy.app
+    result <- Testing.run [ Wait (Milliseconds 3200.0) ] Deploy.app
     result.model.tasks `shouldSatisfy` all (\task -> task.status == Finished)
     result.frame `shouldSatisfy` contains (Pattern "100%")
     result.frame `shouldSatisfy` contains (Pattern "Deployed.")
 
   it "Deploy shows progress while it works" do
-    result <- Test.run [ Wait (Milliseconds 900.0) ] Deploy.app
+    result <- Testing.run [ Wait (Milliseconds 900.0) ] Deploy.app
     result.frame `shouldSatisfy` contains (Pattern "✓ Compile PureScript to Go")
     result.frame `shouldSatisfy` (not <<< contains (Pattern "Deployed."))
 
   it "Signup asks page by page and welcomes you in Markdown" do
-    result <- Test.runComponent
+    result <- Testing.runComponent
       [ Type "Ada", Press (key Enter), Type "ada@example.com", Press (key Enter)
       , Press (key Down), Press (key Enter)
       , Press (key Space), Press (key Down), Press (key Space), Press (key Enter)
@@ -110,5 +110,5 @@ specs = describe "examples" do
     result.frame `shouldSatisfy` contains (Pattern "Terms accepted")
 
   it "Signup checks the email before moving on" do
-    result <- Test.runComponent [ Type "Ada", Press (key Enter), Type "nope", Press (key Enter) ] Signup.app
+    result <- Testing.runComponent [ Type "Ada", Press (key Enter), Type "nope", Press (key Enter) ] Signup.app
     result.frame `shouldSatisfy` contains (Pattern "that doesn't look like an email")
