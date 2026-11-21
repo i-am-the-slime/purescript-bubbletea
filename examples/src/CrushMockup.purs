@@ -1,19 +1,16 @@
-module Main where
+module CrushMockup (main, app) where
 
 import Prelude
 
-import Bubbletea (defaultView)
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component, runComponentWith, useKey, useResize, useState, useTheme)
-import Bubbletea.Key (Key(..))
+import Bubbletea.Hooks (Component, get, modify, quit, render, runComponent, useKey, useSize, useState, useTheme)
+import Bubbletea.Key (KeyCode(..))
 import Bubbletea.Theme (Theme)
 import Data.Array as Array
-import Data.Maybe (Maybe(..))
 import Data.String (Pattern(..), split) as String
 import Data.String.Common (joinWith) as String
-import Data.Tuple.Nested ((/\))
 import Effect (Effect)
-import Lipgloss (Color, Columns(..), Horizontal(..), Over(..), Rows(..), Text(..), Under(..), Vertical(..), X(..), Y(..))
+import Lipgloss (Color)
 import Lipgloss as L
 import Lipgloss.Charmtone as C
 import Lipgloss.Painted (Painted, Painter, blankRow, padToWidth, paint, unpaint)
@@ -21,46 +18,40 @@ import Lipgloss.Sx (Sx(..))
 import Lipgloss.Sx as Style
 
 main :: Effect Unit
-main = runComponentWith Tea.defaultOptions { withoutCatchPanics = true } app
+main = runComponent app
 
-app :: Component Tea.ViewSpec
+app :: Component
 app = do
   theme <- useTheme
-  size /\ setSize <- useState { width: 120, height: 30 }
-  modal /\ setModal <- useState false
-  selected /\ setSelected <- useState 0
+  size <- useSize
+  modal <- useState false
+  selected <- useState 0
 
-  useResize setSize
-  useKey [ Char 'q', Esc ]           Tea.quit
-  useKey [ Char 'm' ]                (setModal (not modal))
-  useKey [ Enter ]                   (setModal false)
-  useKey [ Up,   Char 'k' ]          (setSelected (max 0 (selected - 1)))
-  useKey [ Down, Char 'j' ]          (setSelected (min (modelCount - 1) (selected + 1)))
+  useKey [ Char 'q', Esc ] quit
+  useKey [ Char 'm' ] (modify modal not)
+  useKey [ Enter ] (modify modal (const false))
+  useKey [ Up, Char 'k' ] (modify selected \i -> max 0 (i - 1))
+  useKey [ Down, Char 'j' ] (modify selected \i -> min (modelCount - 1) (i + 1))
 
-  pure $ (defaultView (render theme size modal selected))
-    { altScreen = true
-    , backgroundColor = Just "#201F26"
-    , foregroundColor = Just "#DFDBDD"
-    }
+  render ado
+    s <- get size
+    m <- get modal
+    i <- get selected
+    in Tea.view (screen theme s m i) # Tea.altScreen # Tea.background C.pepper # Tea.foreground C.ash
 
 --------------------------------------------------------------------------------
 -- Top-level layout
 --------------------------------------------------------------------------------
 
-render :: Theme -> { width :: Int, height :: Int } -> Boolean -> Int -> String
-render theme size modal selected
-  | modal =
-      let base = mainView theme size
-          c = card theme selected
-          cw = L.stringWidth c
-          ch = L.stringHeight c
-          x = max 0 ((size.width - cw) / 2)
-          y = max 0 ((size.height - ch) / 2)
-      in L.placeOverlay (X x) (Y y) (Over c) (Under base)
+screen :: Theme -> { width :: Int, height :: Int } -> Boolean -> Int -> String
+screen theme size modal selected
+  | modal = L.placeOverlay { x: max 0 ((size.width - L.stringWidth dialog) / 2), y: max 0 ((size.height - L.stringHeight dialog) / 2) } dialog (mainView theme size)
+      where
+      dialog = card theme selected
   | otherwise = mainView theme size
 
 mainView :: Theme -> { width :: Int, height :: Int } -> String
-mainView theme size = L.joinVertical (Horizontal L.left) $ Rows
+mainView theme size = L.joinVertical L.left
   [ header theme size
   , body theme size
   , statusBar theme size
@@ -72,7 +63,6 @@ mainView theme size = L.joinVertical (Horizontal L.left) $ Rows
 
 header :: Theme -> { width :: Int, height :: Int } -> String
 header theme size = Style.render s
-  $ Text
   $ unpaint
   $ chrome.bold theme.primary " CRUSH "
       <> chrome.plain C.charcoal "╱╱╱╱╱"
@@ -92,7 +82,7 @@ header theme size = Style.render s
 --------------------------------------------------------------------------------
 
 body :: Theme -> { width :: Int, height :: Int } -> String
-body theme size = L.joinHorizontal (Vertical L.top) $ Columns
+body theme size = L.joinHorizontal L.top
   [ sidebar theme h
   , chat theme (size.width - sidebarWidth) h
   ]
@@ -104,7 +94,6 @@ sidebarWidth = 32
 
 sidebar :: Theme -> Int -> String
 sidebar theme h = Style.render s
-  $ Text
   $ String.joinWith "\n" (rows <> Array.replicate fillerCount blank)
   where
   rows =
@@ -157,7 +146,6 @@ statusRow chrome dot icon name =
 
 chat :: Theme -> Int -> Int -> String
 chat theme w h = Style.render s
-  $ Text
   $ String.joinWith "\n"
       (topRows <> Array.replicate fillerCount blank <> editorBoxRows theme w)
   where
@@ -208,7 +196,7 @@ toolCall pane theme verb arg =
     <> pane.plain C.squid (" " <> arg)
 
 editorBox :: Theme -> Int -> String
-editorBox theme w = Style.render s (Text "::: ask anything (m for models)")
+editorBox theme w = Style.render s "::: ask anything (m for models)"
   where
   s = Style.do
     Width w
@@ -225,7 +213,6 @@ editorBox theme w = Style.render s (Text "::: ask anything (m for models)")
 
 statusBar :: Theme -> { width :: Int, height :: Int } -> String
 statusBar theme size = Style.render s
-  $ Text
   $ unpaint
   $ chrome.bold C.butter " READY "
       <> chrome.plain theme.fgSubtle "  main "
@@ -257,8 +244,7 @@ modelCount = Array.length models
 
 card :: Theme -> Int -> String
 card theme selected = Style.render s
-  $ Text
-  $ L.joinVertical (Horizontal L.left) $ Rows
+  $ L.joinVertical L.left
       ( [ blank
         , row $ chrome.bold C.dolly "Models"
         , row $ chrome.plain C.charcoal (repeatStr "─" (contentW - 6))

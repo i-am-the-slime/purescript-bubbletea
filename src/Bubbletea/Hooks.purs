@@ -294,7 +294,7 @@ runWithTheme theme component = launchAff_ do
     _ <- Tea.start started { ended: done (Right unit), failed: error >>> Left >>> done }
     pure nonCanceler
 
--- | Start the component's hooks, for `Bubbletea.start` or `Bubbletea.Test`.
+-- | Start the component's hooks, for `Bubbletea.start` or `Bubbletea.Testing`.
 program :: Theme -> Component -> Effect (Program (Action Unit))
 program theme component = do
   env <- newEnv

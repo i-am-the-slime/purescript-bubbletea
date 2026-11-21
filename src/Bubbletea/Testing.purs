@@ -3,7 +3,7 @@
 -- |
 -- |     result <- Test.run [ Type "kk", Press (key Enter) ] app
 -- |     result.frame `shouldContain` "Count: 2"
-module Bubbletea.Test
+module Bubbletea.Testing
   ( Step(..)
   , Result
   , run

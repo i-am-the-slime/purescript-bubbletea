@@ -6,8 +6,8 @@ import Bubbletea as Tea
 import Bubbletea.Hooks (Component, get, modify, quit, render, set, useEffect, useKey, useKeystroke, useSize, useState, useTick)
 
 import Bubbletea.Key (KeyCode(..), ctrl, key)
-import Bubbletea.Test (Step(..))
-import Bubbletea.Test as Test
+import Bubbletea.Testing (Step(..))
+import Bubbletea.Testing as Test
 import Data.String (Pattern(..), contains)
 import Data.Time.Duration (Milliseconds(..))
 import Test.Spec (Spec, describe, it)

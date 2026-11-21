@@ -1,48 +1,40 @@
-module Main where
+module MarkgrafStatic (main, app) where
 
 import Prelude
 
-import Bubbletea (defaultView)
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component, runComponentWith, useKey, useResize, useState)
-import Bubbletea.Key (Key(..))
+import Bubbletea.Hooks (Component, get, quit, render, runComponent, useKey, useSize)
+import Bubbletea.Key (KeyCode(..))
 import Data.Array as Array
-import Data.Maybe (Maybe(..))
 import Data.String.Common (joinWith) as String
-import Data.Tuple.Nested ((/\))
 import Effect (Effect)
-import Lipgloss (Columns(..), Horizontal(..), Rows(..), Text(..), Vertical(..))
 import Lipgloss as L
 import Lipgloss.Charmtone as C
 import Lipgloss.Sx (Sx(..))
 import Lipgloss.Sx as Style
 
 main :: Effect Unit
-main = runComponentWith Tea.defaultOptions { withoutCatchPanics = true } app
+main = runComponent app
 
-app :: Component Tea.ViewSpec
+app :: Component
 app = do
-  size /\ setSize <- useState { width: 120, height: 30 }
-  useResize setSize
-  useKey [ Char 'q', Esc ] Tea.quit
-  pure $ (defaultView (frame size))
-    { altScreen = true
-    , backgroundColor = Just "#1A1A1F"
-    , foregroundColor = Just "#DFDBDD"
-    }
+  size <- useSize
+  useKey [ Char 'q', Esc ] quit
+  render do
+    s <- get size
+    pure (Tea.view (frame s) # Tea.altScreen # Tea.background (L.color "#1A1A1F") # Tea.foreground C.ash)
 
 --------------------------------------------------------------------------------
 -- The frame
 --------------------------------------------------------------------------------
 
 frame :: { width :: Int, height :: Int } -> String
-frame size = L.place (L.Width size.width) (L.Height size.height)
-  (Horizontal L.center) (Vertical L.center) (Text diagram)
+frame size = L.place size L.center L.center diagram
   where
-  diagram = L.joinVertical (Horizontal L.left) $ Rows
+  diagram = L.joinVertical L.left
     [ title
     , " "
-    , L.joinHorizontal (Vertical L.center) $ Columns
+    , L.joinHorizontal L.center
         [ node "Client"
         , labeledEdge "GET /user/42" "arrives at the API"
         , node "API"
@@ -58,14 +50,14 @@ frame size = L.place (L.Width size.width) (L.Height size.height)
 --------------------------------------------------------------------------------
 
 title :: String
-title = Style.render s (Text "DB joins the story")
+title = Style.render s "DB joins the story"
   where
   s = Style.do
     Fg C.dolly
     Bold true
 
 subtitle :: String
-subtitle = Style.render s (Text "frame 1 of 1")
+subtitle = Style.render s "frame 1 of 1"
   where
   s = Style.do
     Fg C.squid
@@ -76,7 +68,7 @@ subtitle = Style.render s (Text "frame 1 of 1")
 --------------------------------------------------------------------------------
 
 node :: String -> String
-node label = Style.render s (Text label)
+node label = Style.render s label
   where
   s = Style.do
     Border L.roundedBorder Style.all
@@ -92,7 +84,7 @@ node label = Style.render s (Text label)
 --------------------------------------------------------------------------------
 
 labeledEdge :: String -> String -> String
-labeledEdge label1 label2 = L.joinVertical (Horizontal L.center) $ Rows
+labeledEdge label1 label2 = L.joinVertical L.center
   [ lab label1
   , lab label2
   , arrow
@@ -103,9 +95,9 @@ labeledEdge label1 label2 = L.joinVertical (Horizontal L.center) $ Rows
   w = max minLen (max (L.stringWidth label1) (L.stringWidth label2)) + 2
   minLen = 14
   arrow = String.joinWith "" (Array.replicate (w - 1) "─") <> "▶"
-  lab s = Style.render labS (Text s)
+  lab s = Style.render labS s
   labS = Style.do
     Fg C.smoke
-  pad = Style.render padS (Text "")
+  pad = Style.render padS ""
   padS = Style.do
     Width w

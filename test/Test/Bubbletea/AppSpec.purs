@@ -5,8 +5,8 @@ import Prelude
 import Bubbletea (App, Cmd, Event(..))
 import Bubbletea as Tea
 import Bubbletea.Key (KeyCode(..), ctrl, key)
-import Bubbletea.Test (Step(..))
-import Bubbletea.Test as Test
+import Bubbletea.Testing (Step(..))
+import Bubbletea.Testing as Test
 import Data.String (Pattern(..), contains)
 import Data.Time.Duration (Milliseconds(..))
 import Data.Tuple.Nested (type (/\), (/\))
