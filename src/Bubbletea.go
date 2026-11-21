@@ -76,6 +76,8 @@ func MapCmd[A, B any](f func(A) B, cmd Cmd[A]) Cmd[B] {
 	return Cmd[B]{}
 }
 
+func FromNativeImpl[M any](_ []M, native tea.Cmd) Cmd[M] { return FromNative[M](native) }
+
 func FromNative[M any](native tea.Cmd) Cmd[M] {
 	if native == nil {
 		return Cmd[M]{}
@@ -167,9 +169,9 @@ func ClearScreen[M any]() Cmd[M]       { return FromNative[M](tea.ClearScreen) }
 func RequestWindowSize[M any]() Cmd[M] { return FromNative[M](tea.RequestWindowSize) }
 func ReadClipboard[M any]() Cmd[M]     { return FromNative[M](tea.ReadClipboard) }
 
-func PrintlnImpl[M any](line string) Cmd[M] { return FromNative[M](tea.Println(line)) }
+func PrintlnImpl(line string) tea.Cmd { return tea.Println(line) }
 
-func SetClipboardImpl[M any](text string) Cmd[M] { return FromNative[M](tea.SetClipboard(text)) }
+func SetClipboardImpl(text string) tea.Cmd { return tea.SetClipboard(text) }
 
 func toTea[M any](cmd Cmd[M], deliver func(M) tea.Msg) tea.Cmd {
 	switch cmd.kind {

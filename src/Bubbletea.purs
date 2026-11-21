@@ -390,14 +390,14 @@ foreign import readClipboard :: forall msg. Cmd msg
 
 -- | Print a line above the program, where it stays after the program ends.
 println :: forall msg. String -> Cmd msg
-println = printlnImpl
+println line = fromNative (printlnImpl line)
 
-foreign import printlnImpl :: forall msg. String -> Cmd msg
+foreign import printlnImpl :: String -> NativeCmd
 
 setClipboard :: forall msg. String -> Cmd msg
-setClipboard = setClipboardImpl
+setClipboard text = fromNative (setClipboardImpl text)
 
-foreign import setClipboardImpl :: forall msg. String -> Cmd msg
+foreign import setClipboardImpl :: String -> NativeCmd
 
 -- | Hand the terminal to another program, like `$EDITOR`, and get a message
 -- | once it exits: `Nothing`, or what went wrong.
@@ -412,7 +412,11 @@ foreign import execImpl :: forall msg. String -> Array String -> (String -> msg)
 foreign import data NativeCmd :: Type
 
 -- | A Go component's command. Its messages arrive as `Native` events.
-foreign import fromNative :: forall msg. NativeCmd -> Cmd msg
+fromNative :: forall msg. NativeCmd -> Cmd msg
+fromNative = fromNativeImpl []
+
+-- The empty array only fixes `msg` for Go, which can't infer it from the result.
+foreign import fromNativeImpl :: forall msg. Array msg -> NativeCmd -> Cmd msg
 
 --------------------------------------------------------------------------------
 -- Views
