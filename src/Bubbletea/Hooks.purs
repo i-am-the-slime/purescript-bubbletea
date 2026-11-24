@@ -88,8 +88,9 @@ import Data.Traversable (for, traverse)
 import Data.Tuple.Nested (type (/\), (/\))
 import Effect (Effect)
 import Effect.Class (class MonadEffect, liftEffect)
-import Go.IO (IO, launchIO_)
+import Go.IO (launchIO_)
 import Go.IO.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
+import Go.IO.Internal (IO(..))
 
 -- | A piece of UI with its own state: it gets `props` from its parent, tells
 -- | it things with `emit`, and ends in what to show.
@@ -116,7 +117,7 @@ data Action a = Action (Env -> IO a)
 -- | Where a component's hooks put their listeners. A child has a scope of its
 -- | own, which its parent's scope hands every event to.
 type Env =
-  { outbox :: IORef (Array (Cmd (Action Unit)))
+  { outbox :: Outbox (Cmd (Action Unit))
   , scope :: Scope
   , theme :: Theme
   }
@@ -436,7 +437,25 @@ quit = command Tea.quit
 
 -- | Run a command. Its messages are actions, which run when they come back.
 command :: Cmd (Action Unit) -> Action Unit
-command cmd = Action \env -> modifyIORef env.outbox (flip snoc cmd)
+command cmd = Action \env -> push env.outbox cmd
+
+-- | The commands actions run, until the program drains them.
+foreign import data Outbox :: Type -> Type
+
+newOutbox :: forall a. IO (Outbox a)
+newOutbox = IO newOutboxImpl
+
+foreign import newOutboxImpl :: forall a. Effect (Outbox a)
+
+push :: forall a. Outbox a -> a -> IO Unit
+push outbox item = IO (pushImpl outbox item)
+
+foreign import pushImpl :: forall a. Outbox a -> a -> Effect Unit
+
+drainOutbox :: forall a. Outbox a -> IO (Array a)
+drainOutbox outbox = IO (drainImpl outbox)
+
+foreign import drainImpl :: forall a. Outbox a -> Effect (Array a)
 
 --------------------------------------------------------------------------------
 -- Running
@@ -477,7 +496,7 @@ program theme root = do
   setup (Component hooks) = hooks { props: pure unit, emit: absurd }
 
   newEnv = do
-    outbox <- newIORef []
+    outbox <- newOutbox
     scope <- newScope
     pure { outbox, scope, theme }
 
@@ -485,7 +504,4 @@ program theme root = do
     Message action -> runAction env action *> runWatchers env
     event -> dispatch env event *> runWatchers env
 
-  drain env = do
-    cmds <- readIORef env.outbox
-    writeIORef env.outbox []
-    pure (Tea.batch cmds)
+  drain env = drainOutbox env.outbox <#> Tea.batch
