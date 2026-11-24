@@ -7,7 +7,7 @@
 module Bubbletea
   ( App
   , run
-  , runAff
+  , runIO
   , Event(..)
   , Size
   , MouseEvent
@@ -20,7 +20,7 @@ module Bubbletea
   , sequence
   , emit
   , perform
-  , performAff
+  , performWith
   , after
   , every
   , quit
@@ -55,6 +55,10 @@ module Bubbletea
   , Running
   , start
   , startHeadless
+  , startProgram
+  , startProgramHeadless
+  , wait
+  , ended
   , send
   , sendEvent
   , stop
@@ -66,19 +70,20 @@ import Prelude
 
 import Bubbletea.Key (Key)
 import Bubbletea.Key as Key
-import Data.Either (Either(..))
+import Data.Either (Either(..), either)
 import Data.Int.Bits ((.&.), (.|.))
 import Data.Array (findMap)
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Newtype (un)
 import Data.Time.Duration (Milliseconds(..))
 import Data.Tuple (fst, snd)
 import Data.Tuple.Nested (type (/\), (/\))
-import Data.Newtype (un)
 import Effect (Effect)
-import Effect.Aff (Aff, launchAff_, makeAff, nonCanceler)
-import Effect.Class (liftEffect)
 import Effect.Exception (error)
-import Effect.Ref as Ref
+import Go.IO (IO, launchIO_, threadDelayWith, throwIO)
+import Go.IO.Chan (ReceiveChan)
+import Go.IO.Context (Context)
+import Go.IO.Internal (IO(..)) as Internal
 import Lipgloss (Color)
 
 -- | A whole program: where it starts, how it reacts, what it shows.
@@ -90,27 +95,12 @@ type App model msg =
 
 -- | Run the program until it quits.
 run :: forall model msg. App model msg -> Effect Unit
-run app = launchAff_ (void (runAff app))
+run app = launchIO_ (void (runIO app))
 
--- | Run the program until it quits, and get its last model.
-runAff :: forall model msg. App model msg -> Aff model
-runAff app = makeAff \done -> do
-  current <- Ref.new (fst app.init)
-  _ <- start (programOf current)
-    { ended: Ref.read current >>= Right >>> done
-    , failed: error >>> Left >>> done
-    }
-  pure nonCanceler
-  where
-  programOf current =
-    { init: snd app.init
-    , update: \event -> do
-        model <- Ref.read current
-        let next /\ cmd = app.update event model
-        Ref.write next current
-        pure cmd
-    , view: app.view <$> Ref.read current
-    }
+-- | Run the program until it quits, and get its last model. Ending with
+-- | ctrl+c or `interrupt` throws.
+runIO :: forall model msg. App model msg -> IO model
+runIO app = start app >>= wait
 
 --------------------------------------------------------------------------------
 -- Events
@@ -351,30 +341,30 @@ foreign import sequenceImpl :: forall msg. Array (Cmd msg) -> Cmd msg
 -- | Send yourself a message.
 foreign import emit :: forall msg. msg -> Cmd msg
 
--- | Run an effect off the UI and send its result.
-foreign import perform :: forall msg. Effect msg -> Cmd msg
+-- | Run an `IO` action on a goroutine of its own and send its result. Catch
+-- | its errors yourself: one that escapes ends the program.
+-- |
+-- |     Tea.perform (threadDelay (Milliseconds 500.0) $> Loaded)
+perform :: forall msg. IO msg -> Cmd msg
+perform action = performWith \_ -> action
 
--- | Run an `Aff` and send its result. Catch its errors yourself: one that
--- | escapes ends the program.
-performAff :: forall msg. Aff msg -> Cmd msg
-performAff aff = performAsync \answer -> launchAff_ do
-  msg <- aff
-  answer msg # liftEffect
+-- | `perform`, with a context that is done once the program ends, so that
+-- | waits like `threadDelayWith` stop when the user quits. A message that
+-- | comes after the end goes nowhere.
+foreign import performWith :: forall msg. (Context -> IO msg) -> Cmd msg
 
-foreign import performAsync :: forall msg. ((msg -> Effect Unit) -> Effect Unit) -> Cmd msg
-
--- | Send the message after a while.
+-- | Send the message after a while, unless the program ends first.
 after :: forall msg. Milliseconds -> msg -> Cmd msg
-after duration = afterImpl (un Milliseconds duration)
-
-foreign import afterImpl :: forall msg. Number -> msg -> Cmd msg
+after duration msg = performWith \context -> threadDelayWith context duration $> msg
 
 -- | Send the message at the next full interval of the clock, like every
 -- | second on the second. Ask again to keep it going.
 every :: forall msg. Milliseconds -> msg -> Cmd msg
-every duration = everyImpl (un Milliseconds duration)
+every interval msg = performWith \context -> untilNext >>= threadDelayWith context <#> const msg
+  where
+  untilNext = Internal.IO (millisecondsToNextImpl (un Milliseconds interval)) <#> Milliseconds
 
-foreign import everyImpl :: forall msg. Number -> msg -> Cmd msg
+foreign import millisecondsToNextImpl :: Number -> Effect Number
 
 foreign import quit :: forall msg. Cmd msg
 
@@ -488,66 +478,99 @@ foreign import viewContentImpl :: View -> String
 --------------------------------------------------------------------------------
 
 -- | A program that keeps its state itself, the way `Bubbletea.Hooks` does.
+-- | Bubble Tea runs `update` and `view` on its own goroutine, one at a time;
+-- | commands run on others.
 type Program msg =
   { init :: Cmd msg
-  , update :: Event msg -> Effect (Cmd msg)
-  , view :: Effect View
+  , update :: Event msg -> IO (Cmd msg)
+  , view :: IO View
   }
 
--- | A program that's running.
-foreign import data Running :: Type
+-- | A program that's running, and the model it ends with.
+foreign import data Running :: Type -> Type
 
-type Finished = { ended :: Effect Unit, failed :: String -> Effect Unit }
-
--- | Start the program in the terminal. `ended` or `failed` runs once it stops.
-start :: forall msg. Program msg -> Finished -> Effect Running
-start = startWith { width: 0, height: 0 }
+-- | Start the program in the terminal, on a goroutine of its own.
+start :: forall model msg. App model msg -> IO (Running model)
+start = startAppWith noTerminal
 
 -- | Start the program without a terminal: it reads no input and draws
 -- | nothing, as if in a window of the given size. Drive it with `sendEvent`.
-startHeadless :: forall msg. Size -> Program msg -> Finished -> Effect Running
-startHeadless = startWith
+startHeadless :: forall model msg. Size -> App model msg -> IO (Running model)
+startHeadless = startAppWith
 
-startWith :: forall msg. Size -> Program msg -> Finished -> Effect Running
-startWith size program finished =
-  startImpl size.width size.height program.init update program.view finished.ended finished.failed
+startAppWith :: forall model msg. Size -> App model msg -> IO (Running model)
+startAppWith size app = Internal.IO (startAppImpl size.width size.height fst snd app.init update app.view)
+  where
+  update native = app.update (decode native)
+
+foreign import startAppImpl
+  :: forall model msg
+   . Int
+  -> Int
+  -> (model /\ Cmd msg -> model)
+  -> (model /\ Cmd msg -> Cmd msg)
+  -> model /\ Cmd msg
+  -> (NativeMsg -> model -> model /\ Cmd msg)
+  -> (model -> View)
+  -> Effect (Running model)
+
+startProgram :: forall msg. Program msg -> IO (Running Unit)
+startProgram = startProgramHeadless noTerminal
+
+startProgramHeadless :: forall msg. Size -> Program msg -> IO (Running Unit)
+startProgramHeadless size program = Internal.IO (startProgramImpl size.width size.height unit program.init update program.view)
   where
   update native = program.update (decode native)
 
-foreign import startImpl
+foreign import startProgramImpl
   :: forall msg
    . Int
   -> Int
+  -> Unit
   -> Cmd msg
-  -> (NativeMsg -> Effect (Cmd msg))
-  -> Effect View
-  -> Effect Unit
-  -> (String -> Effect Unit)
-  -> Effect Running
+  -> (NativeMsg -> IO (Cmd msg))
+  -> IO View
+  -> Effect (Running Unit)
 
--- | Send a running program one of its messages.
-send :: forall msg. Running -> msg -> Effect Unit
-send = sendImpl
+noTerminal :: Size
+noTerminal = { width: 0, height: 0 }
 
-foreign import sendImpl :: forall msg. Running -> msg -> Effect Unit
+-- | Wait for the program to end and get its last model. Ending with ctrl+c
+-- | or `interrupt` throws.
+wait :: forall model. Running model -> IO model
+wait running = Internal.IO (waitImpl Left Right running) >>= either (error >>> throwIO) pure
+
+foreign import waitImpl :: forall model r. (String -> r) -> (model -> r) -> Running model -> Effect r
+
+-- | Closed once the program has ended, to wait on with `Go.IO.Select`.
+ended :: forall model. Running model -> ReceiveChan Unit
+ended = endedImpl
+
+foreign import endedImpl :: forall model. Running model -> ReceiveChan Unit
+
+-- | Send a running program one of its messages, once it takes it.
+send :: forall model msg. Running model -> msg -> IO Unit
+send running msg = Internal.IO (sendImpl running msg)
+
+foreign import sendImpl :: forall model msg. Running model -> msg -> Effect Unit
 
 -- | Send a running program a key press, a resize, or any other event.
-sendEvent :: forall msg. Running -> Event msg -> Effect Unit
-sendEvent running event = sendNativeImpl running (toNative event)
+sendEvent :: forall model msg. Running model -> Event msg -> IO Unit
+sendEvent running event = Internal.IO (sendNativeImpl running (toNative event))
 
-foreign import sendNativeImpl :: Running -> NativeMsg -> Effect Unit
+foreign import sendNativeImpl :: forall model. Running model -> NativeMsg -> Effect Unit
 
 -- | Ask a running program to quit.
-stop :: Running -> Effect Unit
-stop = stopImpl
+stop :: forall model. Running model -> IO Unit
+stop running = Internal.IO (stopImpl running)
 
-foreign import stopImpl :: Running -> Effect Unit
+foreign import stopImpl :: forall model. Running model -> Effect Unit
 
 -- | The last frame the program showed.
-lastFrame :: Running -> Effect String
-lastFrame = lastFrameImpl
+lastFrame :: forall model. Running model -> IO String
+lastFrame running = Internal.IO (lastFrameImpl running)
 
-foreign import lastFrameImpl :: Running -> Effect String
+foreign import lastFrameImpl :: forall model. Running model -> Effect String
 
 -- | Text without its colors and styles.
 foreign import stripAnsi :: String -> String

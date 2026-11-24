@@ -1,7 +1,7 @@
 -- | Run a program without a terminal: script the keys, then look at the last
 -- | frame and the model.
 -- |
--- |     result <- Test.run [ Type "kk", Press (key Enter) ] app
+-- |     result <- Test.run [ Type "kk", Press (key Enter) ] app # toAff
 -- |     result.frame `shouldContain` "Count: 2"
 module Bubbletea.Testing
   ( Step(..)
@@ -14,87 +14,62 @@ module Bubbletea.Testing
 
 import Prelude
 
-import Bubbletea (App, Event, Program, Size, startHeadless)
+import Bubbletea (App, Event, Program, Running)
 import Bubbletea as Tea
 import Bubbletea.Hooks (Component)
 import Bubbletea.Hooks as Hooks
 import Bubbletea.Key (Key)
 import Bubbletea.Key as Key
 import Bubbletea.Theme (charmtonePantera)
-import Data.Either (Either(..))
 import Data.Foldable (for_)
-import Data.Maybe (isJust)
 import Data.String.CodeUnits (toCharArray)
 import Data.Time.Duration (Milliseconds(..))
-import Data.Tuple (fst, snd)
-import Data.Tuple.Nested ((/\))
-import Effect.Aff (Aff, delay, throwError)
-import Effect.Aff.AVar as AVar
-import Effect.AVar as EffectAVar
-import Effect.Class (liftEffect)
-import Effect.Exception (error)
-import Effect.Ref as Ref
+import Go.IO (IO, threadDelay)
+import Go.IO.Chan (Polled(..), tryReceive)
 
 -- | What the user does.
 data Step
   = Press Key
   | Type String
-  | ResizeTo Size
+  | ResizeTo Tea.Size
   | PasteText String
   | Wait Milliseconds
 
 -- | The last frame, without colors, and whether the program quit by itself.
 type Result model = { model :: model, frame :: String, quit :: Boolean }
 
--- | Run the program in an 80×24 window, step by step.
-run :: forall model msg. Array Step -> App model msg -> Aff (Result model)
-run steps app = do
-  current <- Ref.new (fst app.init) # liftEffect
-  outcome <- runProgram steps (programOf current)
-  model <- Ref.read current # liftEffect
-  pure { model, frame: outcome.frame, quit: outcome.quit }
-  where
-  programOf current =
-    { init: snd app.init
-    , update: \event -> do
-        model <- Ref.read current
-        let next /\ cmd = app.update event model
-        Ref.write next current
-        pure cmd
-    , view: app.view <$> Ref.read current
-    }
+-- | Run the program in an 80×24 window, step by step, then stop it if it
+-- | hasn't quit, and wait for it to end.
+run :: forall model msg. Array Step -> App model msg -> IO (Result model)
+run steps app = Tea.startHeadless window app >>= drive steps
 
-runComponent :: Array Step -> Component -> Aff (Result Unit)
-runComponent steps component = do
-  started <- Hooks.program charmtonePantera component # liftEffect
-  runProgram steps started
+runComponent :: Array Step -> Component Unit Void -> IO (Result Unit)
+runComponent steps root = Hooks.program charmtonePantera root >>= runProgram steps
 
-runProgram :: forall msg. Array Step -> Program msg -> Aff (Result Unit)
-runProgram steps program = do
-  stopped <- AVar.empty
-  running <- startHeadless { width: 80, height: 24 } program
-    { ended: void (EffectAVar.tryPut (Right unit) stopped)
-    , failed: \reason -> void (EffectAVar.tryPut (Left reason) stopped)
-    } # liftEffect
-  delay settle
-  for_ steps (perform running)
-  delay settle
-  quitByItself <- isJust <$> AVar.tryRead stopped
-  frame <- Tea.lastFrame running # liftEffect
-  unless quitByItself (Tea.stop running # liftEffect)
-  AVar.take stopped >>= case _ of
-    Left reason -> throwError (error reason)
-    Right _ -> pure { model: unit, frame: Tea.stripAnsi frame, quit: quitByItself }
+runProgram :: forall msg. Array Step -> Program msg -> IO (Result Unit)
+runProgram steps program = Tea.startProgramHeadless window program >>= drive steps
+
+window :: Tea.Size
+window = { width: 80, height: 24 }
+
+drive :: forall model. Array Step -> Running model -> IO (Result model)
+drive steps running = do
+  threadDelay settle
+  for_ steps perform
+  threadDelay settle
+  quitByItself <- tryReceive (Tea.ended running) <#> (_ == Closed)
+  frame <- Tea.lastFrame running
+  unless quitByItself (Tea.stop running)
+  model <- Tea.wait running
+  pure { model, frame: Tea.stripAnsi frame, quit: quitByItself }
   where
-  perform running = case _ of
-    Press pressed -> send running (Tea.KeyPress pressed)
-    Type text -> for_ (toCharArray text) \c -> send running (Tea.KeyPress (Key.char c))
-    ResizeTo size -> send running (Tea.Resize size)
-    PasteText text -> send running (Tea.Paste text)
-    Wait duration -> delay duration
-  send running event = do
-    Tea.sendEvent running (event :: Event Unit) # liftEffect
-    delay settle
+  perform = case _ of
+    Press pressed -> send (Tea.KeyPress pressed)
+    Type text -> for_ (toCharArray text) \c -> send (Tea.KeyPress (Key.char c))
+    ResizeTo size -> send (Tea.Resize size)
+    PasteText text -> send (Tea.Paste text)
+    Wait duration -> threadDelay duration
+  send event = Tea.sendEvent running (event :: Event Unit) *> threadDelay settle
 
 -- | How long a step waits for the program to catch up.
 settle :: Milliseconds

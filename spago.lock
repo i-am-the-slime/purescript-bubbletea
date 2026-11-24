@@ -5,20 +5,18 @@
         "path": "./",
         "core": {
           "dependencies": [
-            "aff",
             "arrays",
-            "avar",
             "datetime",
             "effect",
             "either",
             "exceptions",
             "foldable-traversable",
+            "go-io",
             "integers",
             "lipgloss",
             "maybe",
             "newtype",
             "prelude",
-            "refs",
             "strings",
             "transformers",
             "tuples"
@@ -26,7 +24,9 @@
         },
         "test": {
           "dependencies": [
-            "spec"
+            "aff",
+            "spec",
+            "variant"
           ]
         }
       }
@@ -624,6 +624,9 @@
       }
     },
     "extra_packages": {
+      "go-io": {
+        "path": "../purescript-go-ws/packages/go-io"
+      },
       "lipgloss": {
         "path": "../purescript-lipgloss"
       }
@@ -720,6 +723,15 @@
         "prelude",
         "tuples",
         "unfoldable"
+      ]
+    },
+    "console": {
+      "type": "registry",
+      "version": "6.1.0",
+      "integrity": "sha256-3T5PPz1mATZmV0C4GzkCkpLlCa5xG7u8ZNgnLrrrI1Q=",
+      "dependencies": [
+        "effect",
+        "prelude"
       ]
     },
     "const": {
@@ -935,6 +947,28 @@
         "tailrec",
         "tuples",
         "unfoldable"
+      ]
+    },
+    "go-io": {
+      "type": "local",
+      "path": "../purescript-go-ws/packages/go-io",
+      "dependencies": [
+        "aff",
+        "arrays",
+        "console",
+        "control",
+        "datetime",
+        "effect",
+        "either",
+        "exceptions",
+        "foldable-traversable",
+        "maybe",
+        "newtype",
+        "parallel",
+        "prelude",
+        "tailrec",
+        "transformers",
+        "tuples"
       ]
     },
     "identity": {
@@ -1330,6 +1364,22 @@
       "version": "6.0.0",
       "integrity": "sha256-0L1QsaY20OILjfU5TV72d3U/tSjhmL9hJ32WMp857Lk=",
       "dependencies": []
+    },
+    "variant": {
+      "type": "registry",
+      "version": "8.0.0",
+      "integrity": "sha256-Ydrgl8liWEwYQOWW76PdZtg3vxKpoKgsnmFyTLgZkoU=",
+      "dependencies": [
+        "control",
+        "enums",
+        "foldable-traversable",
+        "lists",
+        "maybe",
+        "partial",
+        "prelude",
+        "type-equality",
+        "unsafe-coerce"
+      ]
     }
   }
 }

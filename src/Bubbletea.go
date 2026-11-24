@@ -1,6 +1,7 @@
 package ffi
 
 import (
+	"context"
 	"image/color"
 	"io"
 	"os/exec"
@@ -9,13 +10,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/i-am-the-slime/iris-go/eventloop"
 )
 
-// Bubble Tea calls Init, Update and View, and runs commands, on goroutines of
-// its own. The effectful PureScript functions below take their turn on
-// iris-go's event loop themselves, and the pure ones need none, so they are
-// called like any Go function.
+// Bubble Tea calls Init, Update and View on a goroutine of its own and runs
+// every command on another. Update and View are PureScript functions it calls
+// directly. Commands are go-io IO actions, which are made to run on any
+// goroutine; their messages come back the way Bubble Tea's own do, as what the
+// command returns. No event loop is involved.
 
 type NativeMsg = tea.Msg
 
@@ -23,15 +24,16 @@ type NativeCmd = tea.Cmd
 
 type ViewType = tea.View
 
-type Running = *running
+type Running[S any] = *running[S]
 
 // Cmd is a tree of commands. Leaves that produce a PureScript message take
 // the function that turns the message into the program's own, so that `map`
 // stays typed: the tree is converted to a tea.Cmd only once it reaches the
-// program, where the message type is known.
+// program, where the message type is known. Leaves also get the program's
+// context, done once the program has ended.
 type Cmd[M any] struct {
 	kind     cmdKind
-	leaf     func(deliver func(M) tea.Msg) tea.Cmd
+	leaf     func(ctx context.Context, deliver func(M) tea.Msg) tea.Cmd
 	native   tea.Cmd
 	children []Cmd[M]
 }
@@ -61,8 +63,8 @@ func MapCmd[A, B any](f func(A) B, cmd Cmd[A]) Cmd[B] {
 	switch cmd.kind {
 	case leafCmd:
 		leaf := cmd.leaf
-		return Cmd[B]{kind: leafCmd, leaf: func(deliver func(B) tea.Msg) tea.Cmd {
-			return leaf(func(a A) tea.Msg { return deliver(f(a)) })
+		return Cmd[B]{kind: leafCmd, leaf: func(ctx context.Context, deliver func(B) tea.Msg) tea.Cmd {
+			return leaf(ctx, func(a A) tea.Msg { return deliver(f(a)) })
 		}}
 	case nativeCmd:
 		return Cmd[B]{kind: nativeCmd, native: cmd.native}
@@ -85,53 +87,40 @@ func FromNative[M any](native tea.Cmd) Cmd[M] {
 	return Cmd[M]{kind: nativeCmd, native: native}
 }
 
-func leaf[M any](build func(deliver func(M) tea.Msg) tea.Cmd) Cmd[M] {
+func leaf[M any](build func(ctx context.Context, deliver func(M) tea.Msg) tea.Cmd) Cmd[M] {
 	return Cmd[M]{kind: leafCmd, leaf: build}
 }
 
 func Emit[M any](value M) Cmd[M] {
-	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
+	return leaf(func(_ context.Context, deliver func(M) tea.Msg) tea.Cmd {
 		return func() tea.Msg { return deliver(value) }
 	})
 }
 
-func Perform[M any](effect func() M) Cmd[M] {
-	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return func() tea.Msg { return deliver(effect()) }
-	})
-}
-
-// PerformAsync starts the PureScript action and waits for its first answer.
-// Later answers are dropped.
-func PerformAsync[M any](start func(func(M))) Cmd[M] {
-	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
+// PerformWith runs the IO action on the command's goroutine with the
+// program's context. Once the program has ended its message goes nowhere.
+func PerformWith[M any](action func(context.Context) M) Cmd[M] {
+	return leaf(func(ctx context.Context, deliver func(M) tea.Msg) tea.Cmd {
 		return func() tea.Msg {
-			answered := make(chan M, 1)
-			start(func(value M) {
-				select {
-				case answered <- value:
-				default:
-				}
-			})
-			return deliver(<-answered)
+			value := action(ctx)
+			if ctx.Err() != nil {
+				return nil
+			}
+			return deliver(value)
 		}
 	})
 }
 
-func AfterImpl[M any](milliseconds float64, value M) Cmd[M] {
-	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return tea.Tick(duration(milliseconds), func(time.Time) tea.Msg { return deliver(value) })
-	})
-}
-
-func EveryImpl[M any](milliseconds float64, value M) Cmd[M] {
-	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
-		return tea.Every(duration(milliseconds), func(time.Time) tea.Msg { return deliver(value) })
-	})
+// MillisecondsToNextImpl is how long until the clock next reaches a whole
+// multiple of the interval, as tea.Every counts it.
+func MillisecondsToNextImpl(milliseconds float64) float64 {
+	now := time.Now()
+	interval := duration(milliseconds)
+	return float64(now.Truncate(interval).Add(interval).Sub(now)) / float64(time.Millisecond)
 }
 
 func ExecImpl[M any](program string, arguments []string, failed func(string) M, finished M) Cmd[M] {
-	return leaf(func(deliver func(M) tea.Msg) tea.Cmd {
+	return leaf(func(_ context.Context, deliver func(M) tea.Msg) tea.Cmd {
 		return tea.ExecProcess(exec.Command(program, arguments...), func(err error) tea.Msg {
 			if err != nil {
 				return deliver(failed(err.Error()))
@@ -156,16 +145,16 @@ func PrintlnImpl(line string) tea.Cmd { return tea.Println(line) }
 
 func SetClipboardImpl(text string) tea.Cmd { return tea.SetClipboard(text) }
 
-func toTea[M any](cmd Cmd[M], deliver func(M) tea.Msg) tea.Cmd {
+func toTea[M any](cmd Cmd[M], ctx context.Context, deliver func(M) tea.Msg) tea.Cmd {
 	switch cmd.kind {
 	case leafCmd:
-		return cmd.leaf(deliver)
+		return cmd.leaf(ctx, deliver)
 	case nativeCmd:
 		return cmd.native
 	case batchCmd, sequenceCmd:
 		children := make([]tea.Cmd, 0, len(cmd.children))
 		for _, child := range cmd.children {
-			if converted := toTea(child, deliver); converted != nil {
+			if converted := toTea(child, ctx, deliver); converted != nil {
 				children = append(children, converted)
 			}
 		}
@@ -181,101 +170,146 @@ func deliver[M any](value M) tea.Msg { return message[M]{value} }
 
 // The program
 
-type model[M any] struct {
+// model is what Bubble Tea runs: the PureScript model, or nothing for a
+// program that keeps its state itself, and the functions that change and
+// show it.
+type model[S, M any] struct {
+	state   S
 	init    Cmd[M]
-	update  func(tea.Msg) Cmd[M]
-	view    func() tea.View
-	running *running
+	update  func(tea.Msg, S) (S, Cmd[M])
+	view    func(S) tea.View
+	ctx     context.Context
+	running *running[S]
 }
 
-func (m model[M]) Init() tea.Cmd { return toTea(m.init, deliver[M]) }
+func (m *model[S, M]) Init() tea.Cmd { return toTea(m.init, m.ctx, deliver[M]) }
 
-func (m model[M]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return m, toTea(m.update(msg), deliver[M])
+func (m *model[S, M]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	state, cmd := m.update(msg, m.state)
+	m.state = state
+	return m, toTea(cmd, m.ctx, deliver[M])
 }
 
-func (m model[M]) View() tea.View {
-	frame := m.view()
+func (m *model[S, M]) View() tea.View {
+	frame := m.view(m.state)
 	m.running.remember(frame.Content)
 	return frame
 }
 
-type running struct {
+type running[S any] struct {
 	program *tea.Program
-	outbox  chan tea.Msg
+	ended   chan struct{}
+	final   S
+	err     error
 	mu      sync.Mutex
 	frame   string
 }
 
-func (r *running) remember(frame string) {
+func (r *running[S]) remember(frame string) {
 	r.mu.Lock()
 	r.frame = frame
 	r.mu.Unlock()
 }
 
-// post hands a message to the program in order, without waiting for it.
-func (r *running) post(msg tea.Msg) {
-	select {
-	case r.outbox <- msg:
-	default:
-		go func() { r.outbox <- msg }()
-	}
-}
-
-func (r *running) forward() {
-	for msg := range r.outbox {
-		r.program.Send(msg)
-	}
-}
-
-// StartImpl runs the program on a goroutine of its own and calls ended or
-// failed once it stops. Until then it keeps the program alive.
-// Scripted runs (width > 0) read no terminal input and draw nothing.
-func StartImpl[M any](
+// StartAppImpl runs an Elm-style program: Bubble Tea keeps the model and calls
+// the pure update and view with it. first and second take apart what update
+// returns.
+func StartAppImpl[S, M, T any](
 	width int32,
 	height int32,
+	first func(T) S,
+	second func(T) Cmd[M],
+	initial T,
+	update func(tea.Msg) func(S) T,
+	view func(S) tea.View,
+) *running[S] {
+	return start(width, height, &model[S, M]{
+		state: first(initial),
+		init:  second(initial),
+		update: func(msg tea.Msg, state S) (S, Cmd[M]) {
+			next := update(msg)(state)
+			return first(next), second(next)
+		},
+		view: view,
+	})
+}
+
+// StartProgramImpl runs a program that keeps its state itself: update and
+// view are IO actions, run on Bubble Tea's goroutine.
+func StartProgramImpl[S, M any](
+	width int32,
+	height int32,
+	nothing S,
 	init Cmd[M],
 	update func(tea.Msg) Cmd[M],
 	view func() tea.View,
-	ended func(),
-	failed func(string),
-) *running {
-	r := &running{outbox: make(chan tea.Msg, 256)}
-	options := []tea.ProgramOption{}
-	if width > 0 {
-		options = append(options,
-			tea.WithInput(nil),
-			tea.WithOutput(io.Discard),
-			tea.WithWindowSize(int(width), int(height)),
-			tea.WithoutSignalHandler(),
-		)
-	}
-	r.program = tea.NewProgram(model[M]{init: init, update: update, view: view, running: r}, options...)
-	retire := eventloop.Hold()
-	go r.forward()
+) *running[S] {
+	return start(width, height, &model[S, M]{
+		state:  nothing,
+		init:   init,
+		update: func(msg tea.Msg, state S) (S, Cmd[M]) { return state, update(msg) },
+		view:   func(S) tea.View { return view() },
+	})
+}
+
+// start runs the program on a goroutine of its own. Once it ends, its context
+// is cancelled, which stops the commands that wait with it, and ended closes.
+// Headless runs (width > 0) read no terminal input and draw nothing.
+func start[S, M any](width int32, height int32, m *model[S, M]) *running[S] {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &running[S]{ended: make(chan struct{}), final: m.state}
+	m.ctx, m.running = ctx, r
+	r.program = tea.NewProgram(m, options(width, height)...)
 	go func() {
-		_, err := r.program.Run()
-		if err != nil {
-			failed(err.Error())
-		} else {
-			ended()
+		defer close(r.ended)
+		defer cancel()
+		final, err := r.program.Run()
+		if finished, ok := final.(*model[S, M]); ok {
+			r.final = finished.state
 		}
-		retire()
+		r.err = err
 	}()
 	return r
 }
 
-func SendImpl[M any](r *running, value M) { r.post(message[M]{value}) }
-
-func SendNativeImpl(r *running, msg tea.Msg) {
-	if msg != nil {
-		r.post(msg)
+func options(width int32, height int32) []tea.ProgramOption {
+	if width <= 0 {
+		return nil
+	}
+	return []tea.ProgramOption{
+		tea.WithInput(nil),
+		tea.WithOutput(io.Discard),
+		tea.WithWindowSize(int(width), int(height)),
+		tea.WithoutSignalHandler(),
 	}
 }
 
-func StopImpl(r *running) { go r.program.Quit() }
+// WaitImpl waits for the program to end and gives its last model, or what
+// went wrong.
+func WaitImpl[S, R any](failed func(string) R, finished func(S) R, r *running[S]) R {
+	<-r.ended
+	if r.err != nil {
+		return failed(r.err.Error())
+	}
+	return finished(r.final)
+}
 
-func LastFrameImpl(r *running) string {
+func EndedImpl[S any](r *running[S]) <-chan struct{} { return r.ended }
+
+// SendImpl waits until the program takes the message, or has ended.
+func SendImpl[S, M any](r *running[S], value M) { r.program.Send(message[M]{value}) }
+
+func SendNativeImpl[S any](r *running[S], msg tea.Msg) {
+	if msg != nil {
+		r.program.Send(msg)
+	}
+}
+
+// StopImpl asks the program to quit. Unlike Program.Quit it also works on a
+// program that hasn't got going yet.
+func StopImpl[S any](r *running[S]) { r.program.Send(tea.QuitMsg{}) }
+
+func LastFrameImpl[S any](r *running[S]) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.frame

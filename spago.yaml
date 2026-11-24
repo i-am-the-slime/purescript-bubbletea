@@ -2,30 +2,32 @@ package:
   name: bubbletea
   description: Bubble Tea terminal UIs for PureScript compiled to Go with Iris
   dependencies:
-    - aff
     - arrays
-    - avar
     - datetime
     - effect
     - either
     - exceptions
     - foldable-traversable
+    - go-io
     - integers
     - lipgloss
     - maybe
     - newtype
     - prelude
-    - refs
     - strings
     - transformers
     - tuples
   test:
     main: Test.Main
     dependencies:
+      - aff
       - spec
+      - variant
 workspace:
   packageSet:
     registry: 73.2.0
   extraPackages:
     lipgloss:
       path: ../purescript-lipgloss
+    go-io:
+      path: ../purescript-go-ws/packages/go-io
