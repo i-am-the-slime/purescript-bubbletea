@@ -21,8 +21,7 @@ import Lipgloss.Sx as Style
 type Todo = { text :: String, done :: Boolean }
 
 data Mode = Browsing | Adding
-
-derive instance Eq Mode
+  derive (Eq, Ord)
 
 main :: Effect Unit
 main = runComponent app
