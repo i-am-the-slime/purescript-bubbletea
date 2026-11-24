@@ -79,7 +79,7 @@ import Bubbletea as Tea
 import Bubbletea.Key (KeyCode)
 import Bubbletea.Key as Key
 import Bubbletea.Theme (Theme, charmtonePantera)
-import Data.Array (any, drop, elem, index, length, mapWithIndex, snoc, take)
+import Data.Array (any, drop, elem, index, length, mapWithIndex, take)
 import Data.Either (Either(..))
 import Data.Foldable (for_, traverse_)
 import Data.Maybe (Maybe(..))
@@ -123,8 +123,8 @@ type Env =
   }
 
 type Scope =
-  { listeners :: IORef (Array (Event (Action Unit) -> Action Unit))
-  , watchers :: IORef (Array (Action Unit))
+  { listeners :: Registry (Event (Action Unit) -> Action Unit)
+  , watchers :: Registry (Action Unit)
   }
 
 instance Functor Hooks where
@@ -238,7 +238,7 @@ useKeystroke keystrokes action = useEvent case _ of
 
 -- | React to every event from the terminal.
 useEvent :: (Event (Action Unit) -> Action Unit) -> Hooks Unit
-useEvent listener = Hooks \env -> modifyIORef env.scope.listeners (flip snoc listener)
+useEvent listener = Hooks \env -> register env.scope.listeners listener
 
 useResize :: (Size -> Action Unit) -> Hooks Unit
 useResize handler = useEvent case _ of
@@ -280,7 +280,7 @@ useEffect current action = do
       action value
 
 watch :: Action Unit -> Hooks Unit
-watch watcher = Hooks \env -> modifyIORef env.scope.watchers (flip snoc watcher)
+watch watcher = Hooks \env -> register env.scope.watchers watcher
 
 -- | Where an `IO` action has got to.
 data RemoteData e a
@@ -351,8 +351,8 @@ mountWith :: forall props message. Component props message -> Action props -> (m
 mountWith child props handle = Hooks \env -> do
   initial <- runAction env props
   started <- start env child initial (props <#> Just) handle
-  modifyIORef env.scope.listeners (flip snoc (dispatchTo started))
-  modifyIORef env.scope.watchers (flip snoc (watchersOf started))
+  register env.scope.listeners (dispatchTo started)
+  register env.scope.watchers (watchersOf started)
   pure started.view
 
 -- | One child for each of the props, by position: the first child always
@@ -371,8 +371,8 @@ mountEach
 mountEach child allProps handle = Hooks \env -> do
   children <- newIORef []
   reconcile env children
-  modifyIORef env.scope.listeners (flip snoc \event -> eachChild children (dispatchTo <@> event))
-  modifyIORef env.scope.watchers (flip snoc (liftIO (reconcile env children) *> eachChild children watchersOf))
+  register env.scope.listeners \event -> eachChild children (dispatchTo <@> event)
+  register env.scope.watchers (liftIO (reconcile env children) *> eachChild children watchersOf)
   pure (liftIO (readIORef children) >>= traverse _.view)
   where
   eachChild children f = liftIO (readIORef children) >>= traverse_ f
@@ -412,8 +412,8 @@ start env (Component setup) initial source handle = do
 
 newScope :: IO Scope
 newScope = do
-  listeners <- newIORef []
-  watchers <- newIORef []
+  listeners <- newRegistry
+  watchers <- newRegistry
   pure { listeners, watchers }
 
 dispatchTo :: Child -> Event (Action Unit) -> Action Unit
@@ -423,10 +423,28 @@ watchersOf :: Child -> Action Unit
 watchersOf child = Action \env -> runWatchers (env { scope = child.scope })
 
 dispatch :: Env -> Event (Action Unit) -> IO Unit
-dispatch env event = readIORef env.scope.listeners >>= traverse_ \listener -> runAction env (listener event)
+dispatch env event = registered env.scope.listeners >>= traverse_ \listener -> runAction env (listener event)
 
 runWatchers :: Env -> IO Unit
-runWatchers env = readIORef env.scope.watchers >>= traverse_ (runAction env)
+runWatchers env = registered env.scope.watchers >>= traverse_ (runAction env)
+
+-- | What a scope's hooks registered, in order.
+foreign import data Registry :: Type -> Type
+
+newRegistry :: forall a. IO (Registry a)
+newRegistry = IO newRegistryImpl
+
+foreign import newRegistryImpl :: forall a. Effect (Registry a)
+
+register :: forall a. Registry a -> a -> IO Unit
+register registry item = IO (registerImpl registry item)
+
+foreign import registerImpl :: forall a. Registry a -> a -> Effect Unit
+
+registered :: forall a. Registry a -> IO (Array a)
+registered registry = IO (registeredImpl registry)
+
+foreign import registeredImpl :: forall a. Registry a -> Effect (Array a)
 
 --------------------------------------------------------------------------------
 -- Actions
