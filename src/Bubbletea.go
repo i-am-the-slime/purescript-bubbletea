@@ -320,48 +320,47 @@ func StripAnsi(text string) string { return ansi.Strip(text) }
 // Reading Bubble Tea's messages
 
 const (
-	otherEvent int32 = iota
-	messageEvent
-	keyPressEvent
-	keyReleaseEvent
-	mouseClickEvent
-	mouseReleaseEvent
-	mouseWheelEvent
-	mouseMotionEvent
-	resizeEvent
-	pasteEvent
-	focusEvent
-	blurEvent
-	clipboardEvent
+	KindOther int32 = iota
+	KindKeyPress
+	KindKeyRelease
+	KindMouseClick
+	KindMouseRelease
+	KindMouseWheel
+	KindMouseMotion
+	KindResize
+	KindPaste
+	KindFocus
+	KindBlur
+	KindClipboard
 )
 
 // KindImpl tells Bubble Tea's messages apart; MessageImpl finds PureScript's.
 func KindImpl(msg tea.Msg) int32 {
 	switch msg.(type) {
 	case tea.KeyPressMsg:
-		return keyPressEvent
+		return KindKeyPress
 	case tea.KeyReleaseMsg:
-		return keyReleaseEvent
+		return KindKeyRelease
 	case tea.MouseClickMsg:
-		return mouseClickEvent
+		return KindMouseClick
 	case tea.MouseReleaseMsg:
-		return mouseReleaseEvent
+		return KindMouseRelease
 	case tea.MouseWheelMsg:
-		return mouseWheelEvent
+		return KindMouseWheel
 	case tea.MouseMotionMsg:
-		return mouseMotionEvent
+		return KindMouseMotion
 	case tea.WindowSizeMsg:
-		return resizeEvent
+		return KindResize
 	case tea.PasteMsg:
-		return pasteEvent
+		return KindPaste
 	case tea.FocusMsg:
-		return focusEvent
+		return KindFocus
 	case tea.BlurMsg:
-		return blurEvent
+		return KindBlur
 	case tea.ClipboardMsg:
-		return clipboardEvent
+		return KindClipboard
 	}
-	return otherEvent
+	return KindOther
 }
 
 func MessageImpl[M any, R any](missing R, found func(M) R, msg tea.Msg) R {
@@ -436,11 +435,11 @@ func KeyReleaseNative(code int32, text string, modifiers int32) tea.Msg {
 func MouseNative(kind int32, x int32, y int32, button int32, modifiers int32) tea.Msg {
 	mouse := tea.Mouse{X: int(x), Y: int(y), Button: tea.MouseButton(button), Mod: tea.KeyMod(modifiers)}
 	switch kind {
-	case mouseReleaseEvent:
+	case KindMouseRelease:
 		return tea.MouseReleaseMsg(mouse)
-	case mouseWheelEvent:
+	case KindMouseWheel:
 		return tea.MouseWheelMsg(mouse)
-	case mouseMotionEvent:
+	case KindMouseMotion:
 		return tea.MouseMotionMsg(mouse)
 	}
 	return tea.MouseClickMsg(mouse)

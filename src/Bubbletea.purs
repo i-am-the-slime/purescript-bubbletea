@@ -160,20 +160,32 @@ decode :: forall msg. NativeMsg -> Event msg
 decode native = messageImpl (terminal unit) Message native
   where
   terminal _ = case kindImpl native of
-    2 -> KeyPress (keyOf native)
-    3 -> KeyRelease (keyOf native)
-    4 -> Mouse (mouseOf Click native)
-    5 -> Mouse (mouseOf Release native)
-    6 -> Mouse (mouseOf Wheel native)
-    7 -> Mouse (mouseOf Motion native)
-    8 -> Resize { width: widthImpl native, height: heightImpl native }
-    9 -> Paste (contentImpl native)
-    10 -> Focus
-    11 -> Blur
-    12 -> Clipboard (contentImpl native)
-    _ -> Native native
+    kind
+      | kind == kindKeyPress -> KeyPress (keyOf native)
+      | kind == kindKeyRelease -> KeyRelease (keyOf native)
+      | kind == kindMouseClick -> Mouse (mouseOf Click native)
+      | kind == kindMouseRelease -> Mouse (mouseOf Release native)
+      | kind == kindMouseWheel -> Mouse (mouseOf Wheel native)
+      | kind == kindMouseMotion -> Mouse (mouseOf Motion native)
+      | kind == kindResize -> Resize { width: widthImpl native, height: heightImpl native }
+      | kind == kindPaste -> Paste (contentImpl native)
+      | kind == kindFocus -> Focus
+      | kind == kindBlur -> Blur
+      | kind == kindClipboard -> Clipboard (contentImpl native)
+      | otherwise -> Native native
 
 foreign import kindImpl :: NativeMsg -> Int
+foreign import kindKeyPress :: Int
+foreign import kindKeyRelease :: Int
+foreign import kindMouseClick :: Int
+foreign import kindMouseRelease :: Int
+foreign import kindMouseWheel :: Int
+foreign import kindMouseMotion :: Int
+foreign import kindResize :: Int
+foreign import kindPaste :: Int
+foreign import kindFocus :: Int
+foreign import kindBlur :: Int
+foreign import kindClipboard :: Int
 foreign import messageImpl :: forall msg r. r -> (msg -> r) -> NativeMsg -> r
 foreign import widthImpl :: NativeMsg -> Int
 foreign import heightImpl :: NativeMsg -> Int
@@ -195,10 +207,10 @@ toNative = case _ of
   Native native -> native
   where
   actionCode = case _ of
-    Click -> 4
-    Release -> 5
-    Wheel -> 6
-    Motion -> 7
+    Click -> kindMouseClick
+    Release -> kindMouseRelease
+    Wheel -> kindMouseWheel
+    Motion -> kindMouseMotion
 
 foreign import keyPressNative :: Int -> String -> Int -> Boolean -> NativeMsg
 foreign import keyReleaseNative :: Int -> String -> Int -> NativeMsg

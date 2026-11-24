@@ -634,7 +634,7 @@
         "path": "../../purescript-glamour"
       },
       "go-io": {
-        "path": "../../purescript-go-ws/packages/go-io"
+        "path": "../../purescript-go-ws-readable/packages/go-io"
       },
       "harmonica": {
         "path": "../../purescript-harmonica"
@@ -1009,7 +1009,7 @@
     },
     "go-io": {
       "type": "local",
-      "path": "../../purescript-go-ws/packages/go-io",
+      "path": "../../purescript-go-ws-readable/packages/go-io",
       "dependencies": [
         "aff",
         "arrays",
