@@ -3,7 +3,7 @@ module Signup (main, app) where
 import Prelude
 
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component, get, quit, render, runComponent, useKey, useSize)
+import Bubbletea.Hooks (Component, component, get, quit, render, runComponent, useKey, useSize)
 import Bubbletea.Key (KeyCode(..))
 import Data.Either (either)
 import Data.Maybe (Maybe(..))
@@ -40,8 +40,8 @@ account = ado
   atLeast n text = if length text < n then Just ("at least " <> show n <> " characters, please") else Nothing
   looksLikeEmail text = if contains (Pattern "@") text then Nothing else Just "that doesn't look like an email"
 
-app :: Component
-app = do
+app :: Component Unit Void
+app = component \_ -> do
   form <- Huh.useFormWith _ { theme = Huh.Charm } account
   size <- useSize
   useKey [ Esc ] quit

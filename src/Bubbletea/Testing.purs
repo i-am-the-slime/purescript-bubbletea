@@ -16,7 +16,7 @@ import Prelude
 
 import Bubbletea (App, Event, Program, Running)
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component)
+import Bubbletea.Hooks (class Root)
 import Bubbletea.Hooks as Hooks
 import Bubbletea.Key (Key)
 import Bubbletea.Key as Key
@@ -43,7 +43,8 @@ type Result model = { model :: model, frame :: String, quit :: Boolean }
 run :: forall model msg. Array Step -> App model msg -> IO (Result model)
 run steps app = Tea.startHeadless window app >>= drive steps
 
-runComponent :: Array Step -> Component Unit Void -> IO (Result Unit)
+-- | Run a component without props or messages, or just its hooks.
+runComponent :: forall root. Root root => Array Step -> root -> IO (Result Unit)
 runComponent steps root = Hooks.program charmtonePantera root >>= runProgram steps
 
 runProgram :: forall msg. Array Step -> Program msg -> IO (Result Unit)

@@ -3,7 +3,7 @@ module CrushMockup (main, app) where
 import Prelude
 
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component, get, modify, quit, render, runComponent, useKey, useSize, useState, useTheme)
+import Bubbletea.Hooks (Component, component, get, modify, quit, render, runComponent, useKey, useSize, useState, useTheme)
 import Bubbletea.Key (KeyCode(..))
 import Bubbletea.Theme (Theme)
 import Data.Array as Array
@@ -20,8 +20,8 @@ import Lipgloss.Sx as Style
 main :: Effect Unit
 main = runComponent app
 
-app :: Component
-app = do
+app :: Component Unit Void
+app = component \_ -> do
   theme <- useTheme
   size <- useSize
   modal <- useState false

@@ -62,8 +62,11 @@ module Bubbletea.Hooks
   , mountEach
   , quit
   , command
+  , class LiftIO
   , liftIO
   , liftAction
+  , class Root
+  , rootComponent
   , runComponent
   , runWithTheme
   , program
@@ -165,10 +168,17 @@ instance Semigroup a => Semigroup (Action a) where
 instance Monoid a => Monoid (Action a) where
   mempty = pure mempty
 
--- | Run an `IO` action right here, on Bubble Tea's goroutine. Keep it short:
--- | the UI waits for it. For anything slow, `command (Tea.perform …)`.
-liftIO :: forall a. IO a -> Action a
-liftIO io = Action \_ -> io
+-- | Run an `IO` action right here, on Bubble Tea's goroutine, while setting
+-- | up or in an action. Keep it short: the UI waits for it. For anything
+-- | slow, `command (Tea.perform …)`.
+class LiftIO m where
+  liftIO :: forall a. IO a -> m a
+
+instance LiftIO Hooks where
+  liftIO io = Hooks \_ -> io
+
+instance LiftIO Action where
+  liftIO io = Action \_ -> io
 
 -- | Read state, or props, while setting up.
 -- |
@@ -432,20 +442,31 @@ command cmd = Action \env -> modifyIORef env.outbox (flip snoc cmd)
 -- Running
 --------------------------------------------------------------------------------
 
-runComponent :: Component Unit Void -> Effect Unit
+-- | What runs as a whole program: a component without props or messages, or
+-- | just the hooks of one.
+class Root root where
+  rootComponent :: root -> Component Unit Void
+
+instance Root (Component Unit Void) where
+  rootComponent = identity
+
+instance Root (Hooks (Action View)) where
+  rootComponent hooks = component \_ -> hooks
+
+runComponent :: forall root. Root root => root -> Effect Unit
 runComponent = runWithTheme charmtonePantera
 
-runWithTheme :: Theme -> Component Unit Void -> Effect Unit
+runWithTheme :: forall root. Root root => Theme -> root -> Effect Unit
 runWithTheme theme root = launchIO_ do
   started <- program theme root
   Tea.startProgram started >>= Tea.wait
 
 -- | Start the component's hooks, for `Bubbletea.startProgram` or
 -- | `Bubbletea.Testing`.
-program :: Theme -> Component Unit Void -> IO (Program (Action Unit))
+program :: forall root. Root root => Theme -> root -> IO (Program (Action Unit))
 program theme root = do
   env <- newEnv
-  frame <- runHooks env (setup root)
+  frame <- runHooks env (setup (rootComponent root))
   init <- drain env
   pure
     { init

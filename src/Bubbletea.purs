@@ -487,7 +487,15 @@ type Program msg =
   }
 
 -- | A program that's running, and the model it ends with.
-foreign import data Running :: Type -> Type
+newtype Running model = Running (NativeRunning (Snapshot model))
+
+-- | Bubble Tea's program, with the state Go keeps for it.
+foreign import data NativeRunning :: Type -> Type
+
+-- | The model as Go keeps it. Wrapped in a data type, it crosses into Go as
+-- | the struct Iris makes for it: a bare record would be converted to a map
+-- | and back on every update.
+data Snapshot model = Snapshot model
 
 -- | Start the program in the terminal, on a goroutine of its own.
 start :: forall model msg. App model msg -> IO (Running model)
@@ -499,26 +507,30 @@ startHeadless :: forall model msg. Size -> App model msg -> IO (Running model)
 startHeadless = startAppWith
 
 startAppWith :: forall model msg. Size -> App model msg -> IO (Running model)
-startAppWith size app = Internal.IO (startAppImpl size.width size.height fst snd app.init update app.view)
+startAppWith size app =
+  Internal.IO (startAppImpl size.width size.height fst snd (snapshot app.init) update view) <#> Running
   where
-  update native = app.update (decode native)
+  update native (Snapshot model) = snapshot (app.update (decode native) model)
+  view (Snapshot model) = app.view model
+  snapshot (model /\ cmd) = Snapshot model /\ cmd
 
 foreign import startAppImpl
   :: forall model msg
    . Int
   -> Int
-  -> (model /\ Cmd msg -> model)
-  -> (model /\ Cmd msg -> Cmd msg)
-  -> model /\ Cmd msg
-  -> (NativeMsg -> model -> model /\ Cmd msg)
-  -> (model -> View)
-  -> Effect (Running model)
+  -> (Snapshot model /\ Cmd msg -> Snapshot model)
+  -> (Snapshot model /\ Cmd msg -> Cmd msg)
+  -> Snapshot model /\ Cmd msg
+  -> (NativeMsg -> Snapshot model -> Snapshot model /\ Cmd msg)
+  -> (Snapshot model -> View)
+  -> Effect (NativeRunning (Snapshot model))
 
 startProgram :: forall msg. Program msg -> IO (Running Unit)
 startProgram = startProgramHeadless noTerminal
 
 startProgramHeadless :: forall msg. Size -> Program msg -> IO (Running Unit)
-startProgramHeadless size program = Internal.IO (startProgramImpl size.width size.height unit program.init update program.view)
+startProgramHeadless size program =
+  Internal.IO (startProgramImpl size.width size.height (Snapshot unit) program.init update program.view) <#> Running
   where
   update native = program.update (decode native)
 
@@ -526,11 +538,11 @@ foreign import startProgramImpl
   :: forall msg
    . Int
   -> Int
-  -> Unit
+  -> Snapshot Unit
   -> Cmd msg
   -> (NativeMsg -> IO (Cmd msg))
   -> IO View
-  -> Effect (Running Unit)
+  -> Effect (NativeRunning (Snapshot Unit))
 
 noTerminal :: Size
 noTerminal = { width: 0, height: 0 }
@@ -538,39 +550,41 @@ noTerminal = { width: 0, height: 0 }
 -- | Wait for the program to end and get its last model. Ending with ctrl+c
 -- | or `interrupt` throws.
 wait :: forall model. Running model -> IO model
-wait running = Internal.IO (waitImpl Left Right running) >>= either (error >>> throwIO) pure
+wait (Running running) = Internal.IO (waitImpl Left finished running) >>= either (error >>> throwIO) pure
+  where
+  finished (Snapshot model) = Right model
 
-foreign import waitImpl :: forall model r. (String -> r) -> (model -> r) -> Running model -> Effect r
+foreign import waitImpl :: forall s r. (String -> r) -> (s -> r) -> NativeRunning s -> Effect r
 
 -- | Closed once the program has ended, to wait on with `Go.IO.Select`.
 ended :: forall model. Running model -> ReceiveChan Unit
-ended = endedImpl
+ended (Running running) = endedImpl running
 
-foreign import endedImpl :: forall model. Running model -> ReceiveChan Unit
+foreign import endedImpl :: forall s. NativeRunning s -> ReceiveChan Unit
 
 -- | Send a running program one of its messages, once it takes it.
 send :: forall model msg. Running model -> msg -> IO Unit
-send running msg = Internal.IO (sendImpl running msg)
+send (Running running) msg = Internal.IO (sendImpl running msg)
 
-foreign import sendImpl :: forall model msg. Running model -> msg -> Effect Unit
+foreign import sendImpl :: forall s msg. NativeRunning s -> msg -> Effect Unit
 
 -- | Send a running program a key press, a resize, or any other event.
 sendEvent :: forall model msg. Running model -> Event msg -> IO Unit
-sendEvent running event = Internal.IO (sendNativeImpl running (toNative event))
+sendEvent (Running running) event = Internal.IO (sendNativeImpl running (toNative event))
 
-foreign import sendNativeImpl :: forall model. Running model -> NativeMsg -> Effect Unit
+foreign import sendNativeImpl :: forall s. NativeRunning s -> NativeMsg -> Effect Unit
 
 -- | Ask a running program to quit.
 stop :: forall model. Running model -> IO Unit
-stop running = Internal.IO (stopImpl running)
+stop (Running running) = Internal.IO (stopImpl running)
 
-foreign import stopImpl :: forall model. Running model -> Effect Unit
+foreign import stopImpl :: forall s. NativeRunning s -> Effect Unit
 
 -- | The last frame the program showed.
 lastFrame :: forall model. Running model -> IO String
-lastFrame running = Internal.IO (lastFrameImpl running)
+lastFrame (Running running) = Internal.IO (lastFrameImpl running)
 
-foreign import lastFrameImpl :: forall model. Running model -> Effect String
+foreign import lastFrameImpl :: forall s. NativeRunning s -> Effect String
 
 -- | Text without its colors and styles.
 foreign import stripAnsi :: String -> String

@@ -16,7 +16,7 @@ import Data.String.CodeUnits (fromCharArray)
 import Data.Time.Duration (Milliseconds(..))
 import Data.Tuple.Nested (type (/\), (/\))
 import Effect (Effect)
-import Effect.Aff (delay)
+import Go.IO (threadDelayWith)
 import Harmonica (Motion, Spring)
 import Harmonica as Harmonica
 import Lipgloss as L
@@ -64,11 +64,14 @@ app = { init, update, view }
     , bar: { position: 0.0, velocity: 0.0 }
     }
 
--- | Run a task: it says when it's done.
+-- | Run a task on a goroutine of its own: it says when it's done, and stops
+-- | if you quit first.
 start :: Int -> Model -> Model /\ Cmd Msg
 start i model = case index model.tasks i of
-  Just task -> withStatus Running i model /\ Tea.performAff (delay task.takes $> TaskDone i)
+  Just task -> withStatus Running i model /\ Tea.performWith (work task)
   Nothing -> model /\ mempty
+  where
+  work task context = threadDelayWith context task.takes $> TaskDone i
 
 withStatus :: Status -> Int -> Model -> Model
 withStatus status i model = model { tasks = fromMaybe model.tasks (modifyAt i (_ { status = status }) model.tasks) }

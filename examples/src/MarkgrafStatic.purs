@@ -3,7 +3,7 @@ module MarkgrafStatic (main, app) where
 import Prelude
 
 import Bubbletea as Tea
-import Bubbletea.Hooks (Component, get, quit, render, runComponent, useKey, useSize)
+import Bubbletea.Hooks (Component, component, get, quit, render, runComponent, useKey, useSize)
 import Bubbletea.Key (KeyCode(..))
 import Data.Array as Array
 import Data.String.Common (joinWith) as String
@@ -16,8 +16,8 @@ import Lipgloss.Sx as Style
 main :: Effect Unit
 main = runComponent app
 
-app :: Component
-app = do
+app :: Component Unit Void
+app = component \_ -> do
   size <- useSize
   useKey [ Char 'q', Esc ] quit
   render do

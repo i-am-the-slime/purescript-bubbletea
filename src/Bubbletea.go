@@ -24,7 +24,7 @@ type NativeCmd = tea.Cmd
 
 type ViewType = tea.View
 
-type Running[S any] = *running[S]
+type NativeRunning[S any] = *running[S]
 
 // Cmd is a tree of commands. Leaves that produce a PureScript message take
 // the function that turns the message into the program's own, so that `map`

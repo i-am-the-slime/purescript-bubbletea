@@ -4,10 +4,10 @@ package:
     - arrays
     - bubbles
     - bubbletea
-    - aff
     - effect
     - either
     - glamour
+    - go-io
     - harmonica
     - huh
     - integers
@@ -29,12 +29,14 @@ workspace:
     bubbletea:
       path: ..
     bubbles:
-      path: ../../purescript-bubbles
+      path: ../../purescript-bubbles-ws-io
     harmonica:
       path: ../../purescript-harmonica
     huh:
-      path: ../../purescript-huh
+      path: ../../purescript-huh-ws-io
     glamour:
       path: ../../purescript-glamour
     lipgloss:
       path: ../../purescript-lipgloss
+    go-io:
+      path: ../../purescript-go-ws/packages/go-io

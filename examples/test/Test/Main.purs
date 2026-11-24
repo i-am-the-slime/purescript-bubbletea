@@ -4,7 +4,8 @@ import Prelude
 
 import Bubbletea.Key (KeyCode(..), key)
 import Bubbletea.Testing (Step(..))
-import Bubbletea.Testing as Testing
+import Bubbletea.Testing as Headless
+import Test.Testing as Testing
 import Counter as Counter
 import CrushMockup as CrushMockup
 import Deploy (Status(..))
@@ -15,9 +16,12 @@ import Data.Maybe (Maybe(..))
 import Data.Newtype (un)
 import Data.String (Pattern(..), contains)
 import Data.Time.Duration (Milliseconds(..))
+import Data.Traversable (sequence)
 import Effect (Effect)
 import Effect.Aff (launchAff_)
 import Effect.Class (liftEffect)
+import Go.IO (IO, threadDelay, toAff)
+import Test.Goroutines (goroutines)
 import HooksCounter as HooksCounter
 import MarkgrafStatic as MarkgrafStatic
 import Test.Exit (exit)
@@ -109,6 +113,33 @@ specs = describe "examples" do
     result.frame `shouldSatisfy` contains (Pattern "CLIs")
     result.frame `shouldSatisfy` contains (Pattern "Terms accepted")
 
+  it "Todo's rows toggle themselves only while selected" do
+    result <- Testing.runComponent [ Type "x", Type "j", Type "jx" ] Todo.app
+    result.frame `shouldSatisfy` contains (Pattern "[ ] Port the bindings to Iris")
+    result.frame `shouldSatisfy` contains (Pattern "[ ] Write the README")
+    result.frame `shouldSatisfy` contains (Pattern "[x] Ship it")
+
+  it "every example quits on its key, mid-work, and leaves no goroutines behind once Bubbles' own Go ticks have fired" do
+    outcomes <- toAff do
+      before <- goroutines
+      quits <- sequence
+        [ quitting (Headless.run [ Type "q" ] Counter.app)
+        , quitting (Headless.runComponent [ Type "q" ] HooksCounter.counter)
+        , quitting (Headless.run [ Wait (Milliseconds 100.0), Type "q" ] Deploy.app)
+        , quitting (Headless.runComponent [ Type "q" ] Todo.app)
+        , quitting (Headless.runComponent [ Type "q" ] CrushMockup.app)
+        , quitting (Headless.runComponent [ Type "q" ] MarkgrafStatic.app)
+        , quitting (Headless.runComponent [ Press (key Esc) ] Signup.app)
+        ]
+      threadDelay (Milliseconds 1000.0)
+      after <- goroutines
+      pure { quits, leftOver: after - before }
+    outcomes.quits `shouldEqual` [ true, true, true, true, true, true, true ]
+    outcomes.leftOver `shouldSatisfy` (_ <= 0)
+
   it "Signup checks the email before moving on" do
     result <- Testing.runComponent [ Type "Ada", Press (key Enter), Type "nope", Press (key Enter) ] Signup.app
     result.frame `shouldSatisfy` contains (Pattern "that doesn't look like an email")
+
+quitting :: forall model. IO (Headless.Result model) -> IO Boolean
+quitting run = run <#> _.quit

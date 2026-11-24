@@ -87,7 +87,8 @@ with `<>`; `mempty` does nothing.
 | Command | |
 | --- | --- |
 | `emit msg` | send yourself a message |
-| `perform effect`, `performAff aff` | run it off the UI and send its result |
+| `perform io` | run a [go-io](https://github.com/i-am-the-slime/purescript-go/tree/main/packages/go-io) `IO` action on a goroutine of its own and send its result |
+| `performWith \context -> io` | the same, with a `Context` that's done once the program ends |
 | `after (Milliseconds 500.0) msg` | send the message later |
 | `every (Milliseconds 1000.0) msg` | send it on the next full second (ask again to keep going) |
 | `batch [ … ]`, `sequence [ … ]` | all at once, or one after the other |
@@ -96,7 +97,15 @@ with `<>`; `mempty` does nothing.
 | `println "done"` | print above the program; it stays after the program ends |
 | `clearScreen`, `requestWindowSize`, `setClipboard text`, `readClipboard` | the terminal |
 
-Catch errors in `performAff` yourself: one that escapes ends the program.
+Bubble Tea runs every command on a goroutine of its own. When the program ends, `after`, `every`
+and anything that waits with `performWith`'s context stop right away, so quitting leaves nothing
+behind:
+
+```purescript
+Tea.performWith \context -> threadDelayWith context task.takes $> TaskDone i
+```
+
+Catch errors in `perform` yourself: one that escapes ends the program.
 
 ## Views
 
@@ -113,8 +122,8 @@ view model = Tea.view (screen model) # Tea.altScreen # Tea.background C.pepper #
 No model, no messages, no `update`. A component keeps its own state:
 
 ```purescript
-counter :: Component
-counter = do
+counter :: Component Unit Void
+counter = component \_ -> do
   count <- useState 0
 
   useKey [ Esc, Char 'q' ] quit
@@ -144,17 +153,51 @@ that runs from a timer an hour later.
 | `useTick (Milliseconds 100.0) action` | again and again |
 | `useCommand cmd` | a command when the component starts |
 | `useEffect (get selected) \i -> …` | whenever the value changes, and once at the start |
-| `useAsync aff` | `Loading`, then `Failure` or `Success` |
+| `useAsync io` | `Loading`, then `Failure` or `Success` |
 | `useFocusRing n` | which of n things has the focus |
 | `useModel initial update` | keep an Elm-style component in state and hand it every event |
 | `useTheme` | the colors from `runWithTheme` |
 
 Handlers and `render` are `Action`s: `get`, `set`, `modify`, `quit`, `command cmd` and
-`liftEffect`. A command's messages are actions too, and they run when they come back:
+`liftIO`. A command's messages are actions too, and they run when they come back:
 
 ```purescript
-useCommand (Tea.performAff (fetchWeather <#> set weather))
+useCommand (Tea.perform (fetchWeather <#> set weather))
 ```
+
+Bubble Tea runs handlers and frames on one goroutine, one at a time, and commands on others, so a
+`State` is an `IORef` and an action that comes back from a command runs with the others, never
+beside them.
+
+## Props and messages
+
+A component can take props from its parent and tell it things. Its messages are any type you like:
+
+```purescript
+data CounterMessage = Changed Int | Done
+
+counter :: Component { start :: Int } CounterMessage
+counter = component \{ props, emit } -> do
+  count <- useState =<< liftAction (props <#> _.start)
+  useKey [ Up ] (modify count (_ + 1) *> (get count >>= emit <<< Changed))
+  useKey [ Enter ] (emit Done)
+  render (get count <#> \n -> Tea.view ("Count: " <> show n))
+```
+
+The parent mounts it while it sets up, handles what it emits, and shows what it renders:
+
+```purescript
+shown <- mount counter { start: 3 } case _ of
+  Changed n -> set lastSeen n
+  Done -> quit
+render (shown <#> \child -> Tea.view (Tea.content child))
+```
+
+`props` always reads what the parent passes now. `mountWith counter (get start <#> { start: _ })`
+passes props from the parent's state, and `mountEach todoItem (get todos <#> map { todo: _ })
+\i message -> …` mounts one child per element, by position, as Todo's rows do. Children keep their
+own state. A component without props or messages is a `Component Unit Void`, and that's what
+`runComponent` runs; it also takes the bare hooks of one.
 
 ## Components
 
@@ -176,11 +219,11 @@ input <- TextInput.useTextInput _ { placeholder = "What needs doing?" }
 ## Testing without a terminal
 
 `Bubbletea.Testing` runs a program headless, presses the keys you script, and gives you the last
-frame (without colors), the model, and whether it quit:
+frame (without colors), the model, and whether it quit. It's `IO`; `toAff` runs it in a spec:
 
 ```purescript
 it "counts and quits" do
-  result <- Testing.run [ Type "kkk", Press (key Down), Type "q" ] Counter.app
+  result <- Testing.run [ Type "kkk", Press (key Down), Type "q" ] Counter.app # toAff
   result.model.count `shouldEqual` 2
   result.frame `shouldSatisfy` contains (Pattern "Counter: 2")
   result.quit `shouldEqual` true
@@ -197,8 +240,8 @@ cd examples
 ./test.sh              # drives every example headless
 ```
 
-- **Todo**: hooks, a text field, Lip Gloss. `a` adds, `x` ticks off, `d` deletes.
-- **Deploy**: the Elm way, with a spinner, `performAff` and a [Harmonica](../purescript-harmonica) spring on the progress bar.
+- **Todo**: hooks, a text field, Lip Gloss, and a `todoItem` component per row. `a` adds, `x` ticks off, `d` deletes.
+- **Deploy**: the Elm way, with a spinner, `performWith` and a [Harmonica](../purescript-harmonica) spring on the progress bar.
 - **Signup**: a [Huh](../purescript-huh) form inside a component, and a [Glamour](../purescript-glamour) welcome.
 - **CrushMockup**, **MarkgrafStatic**: full-screen layouts with Lip Gloss.
 
@@ -206,10 +249,11 @@ cd examples
 
 - `update` is `Event msg -> model -> model /\ Cmd msg` instead of `model -> Either SystemMsg msg -> …`.
 - Keys are records with a `KeyCode`; `Key.binding { runes, texts }` became `Key.binding [ "q", "ctrl+c" ] { key, desc }`.
-- `newProgram`/`runProgram` became `run` (and `runAff` for the last model). `ViewSpec` and
+- `newProgram`/`runProgram` became `run` (and `runIO` for the last model). `ViewSpec` and
   `defaultView` became `View` with `view`, `altScreen`, `background`, …
-- `Cmd` has `<>` and `mempty`; `none` is still there. `execEffect`/`execAff`/`tick` are now `perform`,
-  `performAff` and `after`, and take plain messages.
+- `Cmd` has `<>` and `mempty`; `none` is still there. `execEffect`/`execAff`/`tick` are now
+  `perform` (of an `IO` action) and `after`, and take plain messages. There's no `Aff`: commands are
+  go-io `IO` on goroutines.
 - Hooks run once and keep state in `State`s. `useState` returns a `State` instead of a value and a
   setter, so `useStateM`, `Setter`, `Modifier`, `usePrevious` and `useChild` are gone; `useCmd` is
   `useCommand`, `runComponentWith` is gone, and components come with their own hooks.
