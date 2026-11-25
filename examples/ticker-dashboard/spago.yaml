@@ -1,0 +1,43 @@
+package:
+  name: ticker-dashboard
+  description: A terminal dashboard for yoga-connect's ticker example, with Bubble Tea, Bubbles and
+    Lip Gloss
+  dependencies:
+    - arrays
+    - bubbles
+    - bubbletea
+    - datetime
+    - effect
+    - either
+    - foldable-traversable
+    - go-io
+    - integers
+    - lipgloss
+    - maybe
+    - numbers
+    - ordered-collections
+    - prelude
+    - strings
+    - ticker-proto
+    - tuples
+    - variant
+    - yoga-connect
+    - yoga-connect-go
+    - yoga-go-http-om
+    - yoga-strom-io
+  run:
+    main: TickerDashboard
+workspace:
+  packageSet:
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261125/packages.json
+  extraPackages:
+    bubbletea:
+      path: ../..
+    bubbles:
+      path: ../../../purescript-bubbles-ws-io
+    lipgloss:
+      path: ../../../purescript-lipgloss
+    ticker-proto:
+      git: https://github.com/rowtype-yoga/purescript-yoga-connect.git
+      ref: bee2ba8602f2952474f50c31d5690a338c8e354c
+      subdir: examples/ticker/proto

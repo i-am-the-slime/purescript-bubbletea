@@ -1,0 +1,19 @@
+package:
+  name: ticker-dashboard-test
+  description: The dashboard's specs, against a ticker of their own, run without a terminal
+  dependencies:
+    - aff
+    - bubbletea
+    - datetime
+    - effect
+    - go-io
+    - maybe
+    - prelude
+    - spec
+    - strings
+    - ticker-dashboard
+    - ticker-proto
+    - yoga-connect-go
+    - yoga-strom-io
+  run:
+    main: Test.Main
