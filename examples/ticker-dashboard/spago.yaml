@@ -29,16 +29,16 @@ package:
     main: TickerDashboard
 workspace:
   packageSet:
-    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126/packages.json
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.3/packages.json
   extraPackages:
     bubbletea:
       path: ../..
     bubbles:
       git: https://github.com/i-am-the-slime/purescript-bubbles.git
-      ref: v0.1.0
+      ref: v0.2.0
     lipgloss:
       git: https://github.com/i-am-the-slime/purescript-lipgloss.git
-      ref: v0.1.0
+      ref: v0.2.0
     ticker-proto:
       git: https://github.com/rowtype-yoga/purescript-yoga-connect.git
       ref: bee2ba8602f2952474f50c31d5690a338c8e354c

@@ -57,7 +57,7 @@ package:
     main: Counter
 workspace:
   packageSet:
-    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.1/packages.json
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.3/packages.json
 ```
 
 Put the counter in `src/Counter.purs` and off you go:
@@ -67,7 +67,7 @@ googoo run --go
 ```
 
 `googoo go` builds the binary without running it and tells you where it put it. You need googoo
-0.1.18-go.3 or newer and Go 1.27.
+0.1.18-go.5 or newer and Go 1.27.
 
 Your model and your messages are plain PureScript types, and so is everything in Go: the model
 becomes a Go struct, the commands a `Cmd[Msg]`.

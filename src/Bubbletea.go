@@ -215,8 +215,8 @@ func (r *running[S]) remember(frame string) {
 // the pure update and view with it. first and second take apart what update
 // returns.
 func StartAppImpl[S, M, T any](
-	width int32,
-	height int32,
+	width int,
+	height int,
 	first func(T) S,
 	second func(T) Cmd[M],
 	initial T,
@@ -237,8 +237,8 @@ func StartAppImpl[S, M, T any](
 // StartProgramImpl runs a program that keeps its state itself: update and
 // view are IO actions, run on Bubble Tea's goroutine.
 func StartProgramImpl[S, M any](
-	width int32,
-	height int32,
+	width int,
+	height int,
 	nothing S,
 	init Cmd[M],
 	update func(tea.Msg) Cmd[M],
@@ -255,7 +255,7 @@ func StartProgramImpl[S, M any](
 // start runs the program on a goroutine of its own. Once it ends, its context
 // is cancelled, which stops the commands that wait with it, and ended closes.
 // Headless runs (width > 0) read no terminal input and draw nothing.
-func start[S, M any](width int32, height int32, m *model[S, M]) *running[S] {
+func start[S, M any](width int, height int, m *model[S, M]) *running[S] {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running[S]{ended: make(chan struct{}), final: m.state}
 	m.ctx, m.running = ctx, r
@@ -272,14 +272,14 @@ func start[S, M any](width int32, height int32, m *model[S, M]) *running[S] {
 	return r
 }
 
-func options(width int32, height int32) []tea.ProgramOption {
+func options(width int, height int) []tea.ProgramOption {
 	if width <= 0 {
 		return nil
 	}
 	return []tea.ProgramOption{
 		tea.WithInput(nil),
 		tea.WithOutput(io.Discard),
-		tea.WithWindowSize(int(width), int(height)),
+		tea.WithWindowSize(width, height),
 		tea.WithoutSignalHandler(),
 	}
 }
@@ -320,7 +320,7 @@ func StripAnsi(text string) string { return ansi.Strip(text) }
 // Reading Bubble Tea's messages
 
 const (
-	KindOther int32 = iota
+	KindOther int = iota
 	KindKeyPress
 	KindKeyRelease
 	KindMouseClick
@@ -335,7 +335,7 @@ const (
 )
 
 // KindImpl tells Bubble Tea's messages apart; MessageImpl finds PureScript's.
-func KindImpl(msg tea.Msg) int32 {
+func KindImpl(msg tea.Msg) int {
 	switch msg.(type) {
 	case tea.KeyPressMsg:
 		return KindKeyPress
@@ -380,11 +380,11 @@ func keyOf(msg tea.Msg) tea.Key {
 	return tea.Key{}
 }
 
-func KeyCodeImpl(msg tea.Msg) int32      { return int32(keyOf(msg).Code) }
-func KeyTextImpl(msg tea.Msg) string     { return keyOf(msg).Text }
-func KeystrokeImpl(msg tea.Msg) string   { return keyOf(msg).Keystroke() }
-func KeyModifiersImpl(msg tea.Msg) int32 { return int32(keyOf(msg).Mod) }
-func KeyRepeatImpl(msg tea.Msg) bool     { return keyOf(msg).IsRepeat }
+func KeyCodeImpl(msg tea.Msg) int      { return int(keyOf(msg).Code) }
+func KeyTextImpl(msg tea.Msg) string   { return keyOf(msg).Text }
+func KeystrokeImpl(msg tea.Msg) string { return keyOf(msg).Keystroke() }
+func KeyModifiersImpl(msg tea.Msg) int { return int(keyOf(msg).Mod) }
+func KeyRepeatImpl(msg tea.Msg) bool   { return keyOf(msg).IsRepeat }
 
 func mouseOf(msg tea.Msg) tea.Mouse {
 	if mouse, ok := msg.(tea.MouseMsg); ok {
@@ -393,21 +393,21 @@ func mouseOf(msg tea.Msg) tea.Mouse {
 	return tea.Mouse{}
 }
 
-func MouseXImpl(msg tea.Msg) int32         { return int32(mouseOf(msg).X) }
-func MouseYImpl(msg tea.Msg) int32         { return int32(mouseOf(msg).Y) }
-func MouseButtonImpl(msg tea.Msg) int32    { return int32(mouseOf(msg).Button) }
-func MouseModifiersImpl(msg tea.Msg) int32 { return int32(mouseOf(msg).Mod) }
+func MouseXImpl(msg tea.Msg) int         { return mouseOf(msg).X }
+func MouseYImpl(msg tea.Msg) int         { return mouseOf(msg).Y }
+func MouseButtonImpl(msg tea.Msg) int    { return int(mouseOf(msg).Button) }
+func MouseModifiersImpl(msg tea.Msg) int { return int(mouseOf(msg).Mod) }
 
-func WidthImpl(msg tea.Msg) int32 {
+func WidthImpl(msg tea.Msg) int {
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
-		return int32(size.Width)
+		return size.Width
 	}
 	return 0
 }
 
-func HeightImpl(msg tea.Msg) int32 {
+func HeightImpl(msg tea.Msg) int {
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
-		return int32(size.Height)
+		return size.Height
 	}
 	return 0
 }
@@ -424,16 +424,16 @@ func ContentImpl(msg tea.Msg) string {
 
 // Building Bubble Tea's messages, for components and scripted runs
 
-func KeyPressNative(code int32, text string, modifiers int32, repeat bool) tea.Msg {
+func KeyPressNative(code int, text string, modifiers int, repeat bool) tea.Msg {
 	return tea.KeyPressMsg(tea.Key{Code: rune(code), Text: text, Mod: tea.KeyMod(modifiers), IsRepeat: repeat})
 }
 
-func KeyReleaseNative(code int32, text string, modifiers int32) tea.Msg {
+func KeyReleaseNative(code int, text string, modifiers int) tea.Msg {
 	return tea.KeyReleaseMsg(tea.Key{Code: rune(code), Text: text, Mod: tea.KeyMod(modifiers)})
 }
 
-func MouseNative(kind int32, x int32, y int32, button int32, modifiers int32) tea.Msg {
-	mouse := tea.Mouse{X: int(x), Y: int(y), Button: tea.MouseButton(button), Mod: tea.KeyMod(modifiers)}
+func MouseNative(kind int, x int, y int, button int, modifiers int) tea.Msg {
+	mouse := tea.Mouse{X: x, Y: y, Button: tea.MouseButton(button), Mod: tea.KeyMod(modifiers)}
 	switch kind {
 	case KindMouseRelease:
 		return tea.MouseReleaseMsg(mouse)
@@ -445,8 +445,8 @@ func MouseNative(kind int32, x int32, y int32, button int32, modifiers int32) te
 	return tea.MouseClickMsg(mouse)
 }
 
-func ResizeNative(width int32, height int32) tea.Msg {
-	return tea.WindowSizeMsg{Width: int(width), Height: int(height)}
+func ResizeNative(width int, height int) tea.Msg {
+	return tea.WindowSizeMsg{Width: width, Height: height}
 }
 
 func PasteNative(text string) tea.Msg { return tea.PasteMsg{Content: text} }
@@ -460,25 +460,25 @@ func BlurNative() tea.Msg { return tea.BlurMsg{} }
 func NoNative() tea.Msg { return nil }
 
 const (
-	ModShift int32 = int32(tea.ModShift)
-	ModAlt   int32 = int32(tea.ModAlt)
-	ModCtrl  int32 = int32(tea.ModCtrl)
-	ModMeta  int32 = int32(tea.ModMeta)
-	ModHyper int32 = int32(tea.ModHyper)
-	ModSuper int32 = int32(tea.ModSuper)
+	ModShift int = int(tea.ModShift)
+	ModAlt   int = int(tea.ModAlt)
+	ModCtrl  int = int(tea.ModCtrl)
+	ModMeta  int = int(tea.ModMeta)
+	ModHyper int = int(tea.ModHyper)
+	ModSuper int = int(tea.ModSuper)
 )
 
 const (
-	MouseNone       int32 = int32(tea.MouseNone)
-	MouseLeft       int32 = int32(tea.MouseLeft)
-	MouseMiddle     int32 = int32(tea.MouseMiddle)
-	MouseRight      int32 = int32(tea.MouseRight)
-	MouseWheelUp    int32 = int32(tea.MouseWheelUp)
-	MouseWheelDown  int32 = int32(tea.MouseWheelDown)
-	MouseWheelLeft  int32 = int32(tea.MouseWheelLeft)
-	MouseWheelRight int32 = int32(tea.MouseWheelRight)
-	MouseBackward   int32 = int32(tea.MouseBackward)
-	MouseForward    int32 = int32(tea.MouseForward)
+	MouseNone       int = int(tea.MouseNone)
+	MouseLeft       int = int(tea.MouseLeft)
+	MouseMiddle     int = int(tea.MouseMiddle)
+	MouseRight      int = int(tea.MouseRight)
+	MouseWheelUp    int = int(tea.MouseWheelUp)
+	MouseWheelDown  int = int(tea.MouseWheelDown)
+	MouseWheelLeft  int = int(tea.MouseWheelLeft)
+	MouseWheelRight int = int(tea.MouseWheelRight)
+	MouseBackward   int = int(tea.MouseBackward)
+	MouseForward    int = int(tea.MouseForward)
 )
 
 // Views
@@ -506,7 +506,7 @@ func ForegroundImpl(foreground color.Color, view tea.View) tea.View {
 }
 
 // MouseModeImpl: 1 reports clicks, wheel and drags, 2 every motion too.
-func MouseModeImpl(mode int32, view tea.View) tea.View {
+func MouseModeImpl(mode int, view tea.View) tea.View {
 	switch mode {
 	case 1:
 		view.MouseMode = tea.MouseModeCellMotion
@@ -523,8 +523,8 @@ func ReportFocus(view tea.View) tea.View {
 	return view
 }
 
-func CursorImpl(x int32, y int32, view tea.View) tea.View {
-	view.Cursor = tea.NewCursor(int(x), int(y))
+func CursorImpl(x int, y int, view tea.View) tea.View {
+	view.Cursor = tea.NewCursor(x, y)
 	return view
 }
 

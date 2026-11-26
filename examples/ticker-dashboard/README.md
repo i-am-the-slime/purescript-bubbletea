@@ -25,7 +25,7 @@ Rising rows are green, falling ones red. Stop the ticker and the dashboard says
 
 ## Running it
 
-You need googoo 0.1.18-go.3 or newer (`brew install spago i-am-the-slime/tap/googoo`) and Go 1.27.
+You need googoo 0.1.18-go.5 or newer (`brew install spago i-am-the-slime/tap/googoo`) and Go 1.27.
 Start the ticker, in a checkout of purescript-yoga-connect:
 
 ```
