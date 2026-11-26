@@ -24,19 +24,22 @@ package:
       - spec
 workspace:
   packageSet:
-    registry: 73.2.0
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126/packages.json
   extraPackages:
     bubbletea:
       path: ..
     bubbles:
-      path: ../../purescript-bubbles-ws-io
-    harmonica:
-      path: ../../purescript-harmonica
-    huh:
-      path: ../../purescript-huh-ws-io
+      git: https://github.com/i-am-the-slime/purescript-bubbles.git
+      ref: v0.1.0
     glamour:
-      path: ../../purescript-glamour
+      git: https://github.com/i-am-the-slime/purescript-glamour.git
+      ref: v0.1.0
+    harmonica:
+      git: https://github.com/i-am-the-slime/purescript-harmonica.git
+      ref: v0.1.0
+    huh:
+      git: https://github.com/i-am-the-slime/purescript-huh.git
+      ref: v0.1.0
     lipgloss:
-      path: ../../purescript-lipgloss
-    go-io:
-      path: ../../purescript-go-ws-readable/packages/go-io
+      git: https://github.com/i-am-the-slime/purescript-lipgloss.git
+      ref: v0.1.0

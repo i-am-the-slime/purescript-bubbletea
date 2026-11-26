@@ -1,6 +1,6 @@
 package:
   name: bubbletea
-  description: Bubble Tea terminal UIs for PureScript compiled to Go with Iris
+  description: Bubble Tea terminal UIs for PureScript compiled to Go with googoo
   dependencies:
     - arrays
     - datetime
@@ -25,9 +25,8 @@ package:
       - variant
 workspace:
   packageSet:
-    registry: 73.2.0
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126/packages.json
   extraPackages:
     lipgloss:
-      path: ../purescript-lipgloss
-    go-io:
-      path: ../purescript-go-ws-readable/packages/go-io
+      git: https://github.com/i-am-the-slime/purescript-lipgloss.git
+      ref: v0.1.0

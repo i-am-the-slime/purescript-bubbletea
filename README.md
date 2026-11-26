@@ -1,8 +1,7 @@
 # purescript-bubbletea
 
 Terminal UIs in PureScript, on [Bubble Tea](https://github.com/charmbracelet/bubbletea). Compile with
-[Iris](https://github.com/i-am-the-slime/purescript-analyzer/tree/iris-go) and you get a single
-native binary.
+[googoo](https://github.com/i-am-the-slime/iris-go-backend) and you get a single native binary.
 
 ```purescript
 module Counter (main, app, Model) where
@@ -39,11 +38,41 @@ view :: Model -> Tea.View
 view model = Tea.view ("Counter: " <> show model.count <> "\n\n  ↑/↓ count · r reset · q quit\n")
 ```
 
-```bash
-mkdir out && (cd out && go mod init example.com/counter)
-iris go --entry Counter.main out
-cd out && go mod tidy && go build -o counter . && ./counter
+## Getting it
+
+Take the [Go package set](https://github.com/rowtype-yoga/purescript-go-package-sets) and add
+Bubble Tea and [Lip Gloss](https://github.com/i-am-the-slime/purescript-lipgloss) from GitHub:
+
+```yaml
+package:
+  name: counter
+  dependencies:
+    - bubbletea
+    - effect
+    - prelude
+    - tuples
+  run:
+    main: Counter
+workspace:
+  packageSet:
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126/packages.json
+  extraPackages:
+    bubbletea:
+      git: https://github.com/i-am-the-slime/purescript-bubbletea.git
+      ref: v0.2.0
+    lipgloss:
+      git: https://github.com/i-am-the-slime/purescript-lipgloss.git
+      ref: v0.1.0
 ```
+
+Put the counter in `src/Counter.purs` and off you go:
+
+```bash
+googoo run --go
+```
+
+`googoo go` builds the binary without running it and tells you where it put it. You need googoo
+0.1.18-go.3 or newer and Go 1.27.
 
 Your model and your messages are plain PureScript types, and so is everything in Go: the model
 becomes a Go struct, the commands a `Cmd[Msg]`.
@@ -115,7 +144,7 @@ view model = Tea.view (screen model) # Tea.altScreen # Tea.background C.pepper #
 
 `altScreen` takes over the whole terminal until the program ends. There's also `windowTitle`,
 `mouse CellMotion`, `reportFocus` and `cursor { x, y }`. Style the text with
-[purescript-lipgloss](../purescript-lipgloss).
+[purescript-lipgloss](https://github.com/i-am-the-slime/purescript-lipgloss).
 
 ## Hooks
 
@@ -201,7 +230,7 @@ own state. A component without props or messages is a `Component Unit Void`, and
 
 ## Components
 
-The [bubbles](../purescript-bubbles) work both ways. In `update`, hand them the events you don't
+The [bubbles](https://github.com/i-am-the-slime/purescript-bubbles) work both ways. In `update`, hand them the events you don't
 handle yourself:
 
 ```purescript
@@ -236,14 +265,18 @@ The steps are `Press key`, `Type "text"`, `ResizeTo { width, height }`, `PasteTe
 
 ```bash
 cd examples
-./run.sh Counter       # also: HooksCounter, Todo, Deploy, Signup, CrushMockup, MarkgrafStatic
-./test.sh              # drives every example headless
+googoo run --go -p bubbletea-examples --main Counter     # also: HooksCounter, Todo, Deploy, Signup,
+                                                         #       CrushMockup, MarkgrafStatic
+googoo run --go -p bubbletea-examples --main Test.Main   # drives every example headless
 ```
 
 - **Todo**: hooks, a text field, Lip Gloss, and a `todoItem` component per row. `a` adds, `x` ticks off, `d` deletes.
-- **Deploy**: the Elm way, with a spinner, `performWith` and a [Harmonica](../purescript-harmonica) spring on the progress bar.
-- **Signup**: a [Huh](../purescript-huh) form inside a component, and a [Glamour](../purescript-glamour) welcome.
+- **Deploy**: the Elm way, with a spinner, `performWith` and a [Harmonica](https://github.com/i-am-the-slime/purescript-harmonica) spring on the progress bar.
+- **Signup**: a [Huh](https://github.com/i-am-the-slime/purescript-huh) form inside a component, and a [Glamour](https://github.com/i-am-the-slime/purescript-glamour) welcome.
 - **CrushMockup**, **MarkgrafStatic**: full-screen layouts with Lip Gloss.
+- **[ticker-dashboard](examples/ticker-dashboard)**: live stock quotes over gRPC from
+  [yoga-connect](https://github.com/rowtype-yoga/purescript-yoga-connect), a row component per
+  symbol with `mountEach`, sparklines, and reconnecting when the ticker goes away.
 
 ## Changes from the old bindings
 
@@ -261,5 +294,8 @@ cd examples
 
 ## Go only
 
-There are no `.js` files: this package only works with Iris's Go backend. Run `./test.sh` for the
-specs.
+There are no `.js` files: this package only works with googoo's Go backend. The specs:
+
+```bash
+googoo run --go -p bubbletea --main Test.Main
+```

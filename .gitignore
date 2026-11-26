@@ -4,3 +4,6 @@ output/
 examples/out/
 examples/.test-out/
 examples/.spago/
+.psc-ide-port
+.vscode/
+spago.lock

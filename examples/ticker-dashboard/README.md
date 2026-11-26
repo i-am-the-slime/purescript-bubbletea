@@ -2,7 +2,7 @@
 
 Live quotes in your terminal, from the
 [ticker example of yoga-connect](https://github.com/rowtype-yoga/purescript-yoga-connect/tree/main/examples/ticker).
-Three libraries in one program, all PureScript, all compiled to one Go binary by Iris:
+Three libraries in one program, all PureScript, all compiled to one Go binary by googoo:
 
 - **yoga-connect** streams the quotes over gRPC
 - **Bubble Tea** runs the UI, with typed components
@@ -25,18 +25,18 @@ Rising rows are green, falling ones red. Stop the ticker and the dashboard says
 
 ## Running it
 
-You need Iris 0.1.18-go.2 or newer (`brew install spago i-am-the-slime/tap/iris`) and Go 1.27.
+You need googoo 0.1.18-go.3 or newer (`brew install spago i-am-the-slime/tap/googoo`) and Go 1.27.
 Start the ticker, in a checkout of purescript-yoga-connect:
 
 ```
 cd examples/ticker
-iris run --go -p ticker --main Ticker.Server
+googoo run --go -p ticker --main Ticker.Server
 ```
 
 then the dashboard, from here:
 
 ```
-iris run --go -p ticker-dashboard
+googoo run --go -p ticker-dashboard
 ```
 
 ## How it's put together
@@ -90,5 +90,5 @@ The specs serve a ticker of their own with a few made-up quotes, run the dashboa
 terminal and look at what it drew:
 
 ```
-iris run --go -p ticker-dashboard-test
+googoo run --go -p ticker-dashboard-test
 ```
