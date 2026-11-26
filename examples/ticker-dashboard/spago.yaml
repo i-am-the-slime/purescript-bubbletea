@@ -18,7 +18,6 @@ package:
     - ordered-collections
     - prelude
     - strings
-    - ticker-proto
     - tuples
     - variant
     - yoga-connect
@@ -29,9 +28,4 @@ package:
     main: TickerDashboard
 workspace:
   packageSet:
-    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.3/packages.json
-  extraPackages:
-    ticker-proto:
-      git: https://github.com/rowtype-yoga/purescript-yoga-connect.git
-      ref: bee2ba8602f2952474f50c31d5690a338c8e354c
-      subdir: examples/ticker/proto
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.6/packages.json

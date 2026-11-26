@@ -12,7 +12,6 @@ package:
     - spec
     - strings
     - ticker-dashboard
-    - ticker-proto
     - yoga-connect-go
     - yoga-strom-io
   run:

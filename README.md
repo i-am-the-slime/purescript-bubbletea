@@ -57,7 +57,7 @@ package:
     main: Counter
 workspace:
   packageSet:
-    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.3/packages.json
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.6/packages.json
 ```
 
 Put the counter in `src/Counter.purs` and off you go:

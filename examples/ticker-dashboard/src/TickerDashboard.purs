@@ -32,9 +32,8 @@ import Lipgloss as L
 import Lipgloss.Charmtone as C
 import Lipgloss.Sx (Sx(..))
 import Lipgloss.Sx as Style
-import Ticker.Proto.Ticker.V1.Ticker (Quote, ticker)
-import Yoga.Connect.Client (client, connect)
-import Yoga.Connect.Status (ConnectError(..), codeName)
+import Ticker (Ticker)
+import Yoga.Connect.Om (ConnectError(..), client, codeName, connect)
 import Yoga.Go.HTTP.OmIO (runOmIO)
 import Yoga.Go.HTTP.OmIO as OmIO
 import Yoga.OmIO.Strom as Strom
@@ -59,6 +58,8 @@ dashboard address = component \_ -> do
     in Tea.view (screen address status (Spinner.view spinning) (shown <#> Tea.content))
 
 data Feed = Connecting | Live | Reconnecting String
+
+type Quote = { symbol :: String, price :: Number, average :: Number }
 
 data Tick = Quoted Quote | Lost String
 
@@ -95,15 +96,16 @@ watchInto :: String -> Chan Tick -> Context -> IO (Action Unit)
 watchInto address ticks context = do
   connection <- connect address # liftEffect
   watched <- runOmIO unit do
-    (client ticker connection).watch { symbols: [] }
+    (client @Ticker connection).watch { symbols: [] }
       # Strom.forEachWithin context (\quote -> send ticks (Quoted quote) # OmIO.liftIO)
   send ticks (Lost (either describeFailure (const "the ticker hung up") watched))
   stillHere <- threadDelayWith context (Milliseconds 1000.0)
   if stillHere then watchInto address ticks context else pure (pure unit)
 
-describeFailure :: Variant (exception :: Error, connectError :: ConnectError) -> String
+describeFailure :: Variant (exception :: Error, notFound :: String, connectError :: ConnectError) -> String
 describeFailure = Variant.match
   { connectError: \(ConnectError { code }) -> codeName code
+  , notFound: identity
   , exception: message
   }
 

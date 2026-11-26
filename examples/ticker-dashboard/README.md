@@ -70,14 +70,25 @@ quoteRow = component \{ props } -> do
     in Tea.view (row board seen)
 ```
 
-`useTicker` watches the ticker on a goroutine of its own, with the same generated client as the
-ticker's CLI, and hands each quote to Bubble Tea through a channel. Quitting cancels the call:
+`useTicker` watches the ticker on a goroutine of its own and hands each quote to Bubble Tea through
+a channel. The client comes from the ticker's service type, in [src/Ticker.purs](src/Ticker.purs), the
+part of it the dashboard calls:
+
+```purescript
+type Ticker = Service "ticker.v1.Ticker"
+  { watch :: ServerStream Subscribe Quote (notFound :: String)
+  }
+
+type Quote = Message { symbol :: 1 := String, price :: 2 := Number, average :: 3 := Number }
+```
+
+Quitting cancels the call:
 
 ```purescript
 watchInto address ticks context = do
   connection <- connect address # liftEffect
   watched <- runOmIO unit do
-    (client ticker connection).watch { symbols: [] }
+    (client @Ticker connection).watch { symbols: [] }
       # Strom.forEachWithin context (\quote -> send ticks (Quoted quote) # OmIO.liftIO)
   send ticks (Lost (either describeFailure (const "the ticker hung up") watched))
   stillHere <- threadDelayWith context (Milliseconds 1000.0)

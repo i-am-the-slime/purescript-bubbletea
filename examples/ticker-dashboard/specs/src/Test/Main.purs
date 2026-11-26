@@ -15,10 +15,9 @@ import Test.Spec (describe, it)
 import Test.Spec.Assertions (shouldSatisfy)
 import Test.Spec.Reporter.Console (consoleReporter)
 import Test.Spec.Runner (defaultConfig, runSpec')
-import Ticker.Proto.Ticker.V1.Ticker (Fill, Quote, Subscribe, Trade, ticker)
+import Ticker (Quote, Subscribe, Ticker)
 import TickerDashboard (dashboard)
-import Yoga.Connect.Server (Host(..), Port(..), createServer, listen, serve)
-import Yoga.OmIO.Strom (Strom)
+import Yoga.Connect.Om (Handler, Host(..), Port(..), ServerStream, createServer, handle, listen, registerService)
 import Yoga.OmIO.Strom as Strom
 
 main :: Effect Unit
@@ -44,16 +43,14 @@ frameAfter :: Milliseconds -> String -> Aff String
 frameAfter wait address = Headless.runComponent [ Wait wait ] (dashboard address) # toAff <#> _.frame
 
 -- | A ticker on a port of its own that sends the quotes, then keeps the call open.
-startTicker :: Array Quote -> Aff String
+startTicker :: Array { symbol :: String, price :: Number, average :: Number } -> Aff String
 startTicker quotes = toAff do
   server <- createServer # liftEffect
-  serve ticker { watch, trade } server # liftEffect
+  registerService @Ticker { watch } server # liftEffect
   bound <- listen { host: Host "127.0.0.1", port: Port 0 } server
   pure ("http://127.0.0.1:" <> show (portNumber bound.port))
   where
-  watch :: Subscribe -> Strom Unit () Quote
-  watch _ = Strom.fromArray quotes <> quiet
-  trade :: Strom Unit () Trade -> Strom Unit () Fill
-  trade _ = Strom.empty
+  watch :: Handler (ServerStream Subscribe Quote (notFound :: String)) ()
+  watch = handle (pure (Strom.fromArray quotes <> quiet))
   quiet = Strom.every (Milliseconds 60000.0) # Strom.filterMap (const Nothing)
   portNumber (Port number) = number
