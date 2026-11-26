@@ -40,8 +40,10 @@ view model = Tea.view ("Counter: " <> show model.count <> "\n\n  ↑/↓ count �
 
 ## Getting it
 
-Take the [Go package set](https://github.com/rowtype-yoga/purescript-go-package-sets) and add
-Bubble Tea and [Lip Gloss](https://github.com/i-am-the-slime/purescript-lipgloss) from GitHub:
+Bubble Tea is in the [Go package set](https://github.com/rowtype-yoga/purescript-go-package-sets),
+together with [Lip Gloss](https://github.com/i-am-the-slime/purescript-lipgloss),
+[Bubbles](https://github.com/i-am-the-slime/purescript-bubbles) and
+[Huh](https://github.com/i-am-the-slime/purescript-huh):
 
 ```yaml
 package:
@@ -55,14 +57,7 @@ package:
     main: Counter
 workspace:
   packageSet:
-    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126/packages.json
-  extraPackages:
-    bubbletea:
-      git: https://github.com/i-am-the-slime/purescript-bubbletea.git
-      ref: v0.2.0
-    lipgloss:
-      git: https://github.com/i-am-the-slime/purescript-lipgloss.git
-      ref: v0.1.0
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.1/packages.json
 ```
 
 Put the counter in `src/Counter.purs` and off you go:
